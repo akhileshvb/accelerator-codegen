@@ -196,33 +196,33 @@ pub fn apply(
 
 pub type Out = (Option<Vec<u8>>, Option<Vec<u8>>, i64, i64, Option<(i128, i128)>);
 
-/// The listed groups of stmt p1 that hold rows, as indices into aggs.
-fn pick_groups(aggs: &Vec<Agg>, p1: &[u8]) -> (picks: Vec<usize>)
+/// The listed groups that hold rows, as indices into aggs.
+fn pick_groups(aggs: &Vec<Agg>) -> (picks: Vec<usize>)
     ensures
-        forall|k: int| 0 <= k < picks@.len() ==> (#[trigger] picks@[k]) < aggs@.len() && qualifies(aggs@[picks@[k] as int], p1@),
+        forall|k: int| 0 <= k < picks@.len() ==> (#[trigger] picks@[k]) < aggs@.len() && qualifies(aggs@[picks@[k] as int]),
         forall|k: int, l: int| 0 <= k < l < picks@.len() ==> picks@[k] < picks@[l],
-        forall|j: int| 0 <= j < aggs@.len() && qualifies(aggs@[j], p1@) ==> exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j,
+        forall|j: int| 0 <= j < aggs@.len() && qualifies(aggs@[j]) ==> exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j,
 {
     let mut picks: Vec<usize> = Vec::new();
     let mut i: usize = 0;
     while i < aggs.len()
         invariant
             i <= aggs@.len(),
-            forall|k: int| 0 <= k < picks@.len() ==> (#[trigger] picks@[k]) < i && qualifies(aggs@[picks@[k] as int], p1@),
+            forall|k: int| 0 <= k < picks@.len() ==> (#[trigger] picks@[k]) < i && qualifies(aggs@[picks@[k] as int]),
             forall|k: int, l: int| 0 <= k < l < picks@.len() ==> picks@[k] < picks@[l],
-            forall|j: int| 0 <= j < i && qualifies(aggs@[j], p1@) ==> exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j,
+            forall|j: int| 0 <= j < i && qualifies(aggs@[j]) ==> exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j,
         decreases aggs.len() - i,
     {
         let a = &aggs[i];
-        let hit = a.cnt > 0 && bytes_eq_exec(a.stmt.as_slice(), p1);
-        proof { assert(hit == qualifies(aggs@[i as int], p1@)); }
+        let hit = a.cnt > 0;
+        proof { assert(hit == qualifies(aggs@[i as int])); }
         let ghost before = picks@;
         if hit {
             picks.push(i);
             proof { assert(picks@[picks@.len() - 1] == i); }
         }
         proof {
-            assert forall|j: int| 0 <= j < i + 1 && qualifies(aggs@[j], p1@) implies exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j by {
+            assert forall|j: int| 0 <= j < i + 1 && qualifies(aggs@[j]) implies exists|k: int| 0 <= k < picks@.len() && picks@[k] as int == j by {
                 if j < i {
                     let k = choose|k: int| 0 <= k < before.len() && before[k] as int == j;
                     assert(picks@[k] == before[k]);
@@ -255,17 +255,16 @@ fn out_of(a: &Agg) -> (r: Option<Out>)
 
 pub fn execute(
     s: &State,
-    p1: &[u8],
 ) -> (r: Option<Vec<(Option<Vec<u8>>, Option<Vec<u8>>, i64, i64, Option<(i128, i128)>)>>)
     ensures
-        r matches Some(out) ==> query_result(s.db(), params(p1@), out_view(out@)),
-        envelope(s.db()) && answer_fits(s.db(), params(p1@)) ==> r is Some,
+        r matches Some(out) ==> query_result(s.db(), params(), out_view(out@)),
+        envelope(s.db()) && answer_fits(s.db(), params()) ==> r is Some,
 {
     proof { use_type_invariant(s); }
     let aggs = &s.aggs;
-    let picks = pick_groups(aggs, p1);
+    let picks = pick_groups(aggs);
     let ghost db = s.db@;
-    let ghost prm = params(p1@);
+    let ghost prm = params();
     let mut pos: Vec<usize> = Vec::new();
     let mut i: usize = 0;
     while i < picks.len()
@@ -299,10 +298,10 @@ pub fn execute(
             k <= sorted.len(),
             res@.len() == k,
             s.db@ == db,
-            prm == params(p1@),
+            prm == params(),
             parts_ok(s.aggs@, s.cells, db.pre, Seq::empty()),
             aggs@ == s.aggs@,
-            forall|j: int| 0 <= j < picks@.len() ==> (#[trigger] picks@[j]) < aggs@.len() && qualifies(aggs@[picks@[j] as int], p1@),
+            forall|j: int| 0 <= j < picks@.len() ==> (#[trigger] picks@[j]) < aggs@.len() && qualifies(aggs@[picks@[j] as int]),
             forall|j: int| 0 <= j < sorted@.len() ==> (#[trigger] sorted@[j]) < picks@.len(),
             forall|j: int| 0 <= j < res@.len() ==> out_view(seq![res@[j]]) =~= seq![out_row(aggs@[picks@[sorted@[j] as int] as int])],
         decreases sorted.len() - k,
@@ -330,12 +329,12 @@ pub fn execute(
         let g = Seq::new(sorted@.len(), |j: int| picks@[sorted@[j] as int] as int);
         let out = out_view(res@);
         assert(out.len() == g.len());
-        assert forall|j: int| 0 <= j < g.len() implies 0 <= #[trigger] g[j] < s.aggs@.len() && qualifies(s.aggs@[g[j]], p1@) by {}
+        assert forall|j: int| 0 <= j < g.len() implies 0 <= #[trigger] g[j] < s.aggs@.len() && qualifies(s.aggs@[g[j]]) by {}
         assert forall|j: int, l: int| 0 <= j < l < g.len() implies g[j] != g[l] && aggs@[g[j]].cnt >= aggs@[g[l]].cnt by {
             assert(sorted@[j] != sorted@[l]);
             assert(le(sorted@[j], sorted@[l]));
         }
-        assert forall|j: int| 0 <= j < s.aggs@.len() && qualifies(s.aggs@[j], p1@) implies exists|k: int| 0 <= k < g.len() && g[k] == j by {
+        assert forall|j: int| 0 <= j < s.aggs@.len() && qualifies(s.aggs@[j]) implies exists|k: int| 0 <= k < g.len() && g[k] == j by {
             let m = choose|m: int| 0 <= m < picks@.len() && picks@[m] as int == j;
             assert(sorted@.contains(m as usize));
             let k = choose|k: int| 0 <= k < sorted@.len() && sorted@[k] == m as usize;
