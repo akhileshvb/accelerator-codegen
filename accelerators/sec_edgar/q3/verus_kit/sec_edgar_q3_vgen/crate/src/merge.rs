@@ -436,7 +436,14 @@ pub fn merge_class(old: Option<Arc<Class>>, dc: &DCls, c: &Consts,
         }
         None
     } else {
-        Some(Class { cmap, omap, sr, k: kk, ia, tn, ord, oor })
+        let (avg, cvs, bits_s) = if kk.is_pos() {
+            let avg = div_round(&sr, &kk);
+            let (cvs, bits_s) = round_value(&avg, c);
+            (avg, cvs, bits_s)
+        } else {
+            (Wide::zero(), Wide::zero(), None)
+        };
+        Some(Class { cmap, omap, sr, k: kk, ia, tn, ord, oor, avg, cvs, bits_s })
     }
 }
 

@@ -104,6 +104,20 @@ pub struct Class {
     pub tn: Wide,
     pub ord: Index<Ent>,
     pub oor: Wide,
+    pub avg: Wide,
+    pub cvs: Wide,
+    pub bits_s: Option<u64>,
+}
+
+/// The scalar of the subquery: the companies' average total (nearest integer) and its rounding; zero for no company.
+pub open spec fn avg_ok(c: Class) -> bool {
+    if c.k@ >= 1 {
+        &&& 2 * abs(c.avg@ * c.k@ - c.sr@) <= c.k@
+        &&& abs(c.avg@) <= abs(c.sr@)
+        &&& rounded_as(c.avg@, c.cvs@, c.bits_s)
+    } else {
+        c.avg@ == 0 && c.cvs@ == 0 && c.bits_s is None
+    }
 }
 
 pub open spec fn cls_ok(c: Class, db: Db, p: Params) -> bool {
@@ -115,6 +129,7 @@ pub open spec fn cls_ok(c: Class, db: Db, p: Params) -> bool {
     &&& c.tn@ == sum(c.cmap.entries(), nw())
     &&& ord_ok(c.omap, c.ord)
     &&& c.oor@ == sum(c.omap.entries(), oorw())
+    &&& avg_ok(c)
 }
 
 pub open spec fn zero_p(db: Db, p: Params) -> bool {
