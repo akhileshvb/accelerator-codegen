@@ -23,7 +23,7 @@ const char *const kQuerySql = R"vsql(SELECT stmt, rfile, COUNT(*) AS cnt,
        COUNT(DISTINCT adsh) AS num_filings,
        AVG(line) AS avg_line_num
 FROM pre
-WHERE stmt = $1
+WHERE stmt IS NOT NULL
 GROUP BY stmt, rfile
 ORDER BY cnt DESC)vsql";
 
@@ -111,10 +111,7 @@ void *PrepareBuild(const kit::HeadFn &head_of, kit::Host &h) {
 
 template <class Call>
 bool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call call) {
-  std::string p1;
-  if (!kit::ArgText(a, 0, p1))
-    return false;
-  secq1vgen_result *r = call(reinterpret_cast<const uint8_t *>(p1.data()), p1.size());
+  secq1vgen_result *r = call();
   if (!r)
     return false;
   const size_t n = secq1vgen_result_len(r);
@@ -161,7 +158,7 @@ bool Answer(const void *s, const core::QueryArguments &a, std::vector<core::AuxR
 const kit::Glue kGlue = {
     "sec_edgar_q1_vgen", "sec_edgar", 1, kQuerySql,
     {{"pre", {"adsh", "stmt", "rfile", "line"}}},
-    {kit::Kind::Text},
+    {},
     Build, FreeState, Apply, Execute, Answer, PrepareApply, PrepareBuild,
     kit::StoreOps{
         /* new */ []() -> void * { return secq1vgens_new(); },
