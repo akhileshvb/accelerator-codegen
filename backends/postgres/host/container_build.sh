@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs inside the instance container: build the extension (+ requested targets) and
 # install it into the server's libdir. Mounts: /accel-src (repo), /accel-duckdb (DuckDB
-# source, ro), /accel-build (ACCEL_BUILD_DIR). Env: ACCEL_PG_TARGETS, ACCEL_BUILD_JOBS,
+# source, ro, optional), /accel-build (ACCEL_BUILD_DIR). Env: ACCEL_PG_TARGETS, ACCEL_BUILD_JOBS,
 # ACCEL_VERUS_LIB_DIR (the Verus kit libraries, relative to the repo), ACCEL_HOST_UID/GID (owner of /accel-build), ACCEL_DUCKDB_SEED (prebuilt DuckDB, optional), ACCEL_CMAKE_EXTRA (more cmake options).
 set -euo pipefail
 
@@ -15,22 +15,29 @@ if ! dpkg -s postgresql-server-dev-17 cmake ninja-build patchelf build-essential
   apt-get install -y -qq postgresql-server-dev-17 build-essential cmake ninja-build patchelf >/dev/null
 fi
 
-# DuckDB is built in the container: the host's libduckdb needs a newer glibc.
-if [[ ! -f /accel-build/duckdb/src/libduckdb.so ]]; then
-  if [[ -n "${ACCEL_DUCKDB_SEED:-}" && -d /accel-duckdb-seed ]]; then
-    cp -a /accel-duckdb-seed /accel-build/duckdb
-  else
-    mkdir -p /accel-build/duckdb
-    cd /accel-build/duckdb
-    cmake /accel-duckdb -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTENSIONS=tpch
-    ninja -j"${JOBS}"
+# The extension needs no DuckDB. With a DuckDB checkout mounted, it is built here too (the host's libduckdb
+# needs a newer glibc) for the harnesses that use it as the reference engine.
+LIBDUCKDB=()
+if [[ -f /accel-duckdb/src/include/duckdb.hpp ]]; then
+  if [[ ! -f /accel-build/duckdb/src/libduckdb.so ]]; then
+    if [[ -n "${ACCEL_DUCKDB_SEED:-}" && -d /accel-duckdb-seed ]]; then
+      cp -a /accel-duckdb-seed /accel-build/duckdb
+    else
+      mkdir -p /accel-build/duckdb
+      cd /accel-build/duckdb
+      cmake /accel-duckdb -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_EXTENSIONS=tpch
+      ninja -j"${JOBS}"
+    fi
   fi
+  rm -rf /accel-build/duckdb-sibling
+  mkdir -p /accel-build/duckdb-sibling/build/release
+  ln -sfn /accel-duckdb/src /accel-build/duckdb-sibling/src
+  ln -sfn /accel-build/duckdb/src /accel-build/duckdb-sibling/build/release/src
+  export ACCEL_DUCKDB_ROOT=/accel-build/duckdb-sibling
+  LIBDUCKDB=(/accel-build/duckdb/src/libduckdb.so)
+else
+  unset ACCEL_DUCKDB_ROOT ACCEL_PIPELINE_PRIMARY_REPO
 fi
-rm -rf /accel-build/duckdb-sibling
-mkdir -p /accel-build/duckdb-sibling/build/release
-ln -sfn /accel-duckdb/src /accel-build/duckdb-sibling/src
-ln -sfn /accel-build/duckdb/src /accel-build/duckdb-sibling/build/release/src
-export ACCEL_DUCKDB_ROOT=/accel-build/duckdb-sibling
 
 PG_CONFIG="$(command -v pg_config)"
 mkdir -p /accel-build/accel
@@ -52,7 +59,7 @@ for target in ${TARGETS}; do
   ninja "${target}" -j"${JOBS}"
 done
 
-cp -f accelerator_codegen_pg.so libaccelerator_codegen.so /accel-build/duckdb/src/libduckdb.so "${PG_LIB}/"
+cp -f accelerator_codegen_pg.so libaccelerator_codegen.so "${LIBDUCKDB[@]}" "${PG_LIB}/"
 # Test-only modules, when a requested target depends on them.
 for module in accelerator_codegen_pg_writer_test accelerator_codegen_pg_scan_test; do
   for target in ${TARGETS}; do
