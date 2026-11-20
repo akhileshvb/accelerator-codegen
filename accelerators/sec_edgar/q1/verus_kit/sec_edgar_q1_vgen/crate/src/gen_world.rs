@@ -87,14 +87,13 @@ pub fn stage_invalid(head: &QHead) -> (p: QStaged)
 /// database the snapshot sees.  None: the host answers with SQL.
 pub fn answer(
     reading: &QReading,
-    p1: &[u8],
 ) -> (r: Option<Vec<(Option<Vec<u8>>, Option<Vec<u8>>, i64, i64, Option<(i128, i128)>)>>)
     ensures
-        r matches Some(out) ==> query_result(reading.db(), params(p1@), out_view(out@)),
-        reading.contract() ==> (r matches Some(out) ==> query_result(reading.snapshot_db(), params(p1@), out_view(out@))),
+        r matches Some(out) ==> query_result(reading.db(), params(), out_view(out@)),
+        reading.contract() ==> (r matches Some(out) ==> query_result(reading.snapshot_db(), params(), out_view(out@))),
 {
     match reading.state() {
-        Some(state) => ob_execute(state, p1),
+        Some(state) => ob_execute(state),
         None => None,
     }
 }

@@ -140,8 +140,8 @@ pub unsafe extern "C" fn secq1vgen_apply(s: *const State, pre_delta__n: usize, p
 
 /// The query's answer on the state, or NULL (the host then answers with SQL).
 #[no_mangle]
-pub unsafe extern "C" fn secq1vgen_execute(s: *const State, p1: *const u8, p1__len: usize) -> *mut FfiResult {
-    match ob_execute(&*s, slice(p1, p1__len)) {
+pub unsafe extern "C" fn secq1vgen_execute(s: *const State) -> *mut FfiResult {
+    match ob_execute(&*s) {
         Some(rows) => Box::into_raw(Box::new(FfiResult { rows })),
         None => ptr::null_mut(),
     }
@@ -412,8 +412,8 @@ pub unsafe extern "C" fn secq1vgens_reading_free(x: *mut QReading) {
 /// The query's answer on the reading (THEOREM 5.4, gen_world.rs), or NULL (the host then
 /// answers with SQL).
 #[no_mangle]
-pub unsafe extern "C" fn secq1vgens_answer(r: *const QReading, p1: *const u8, p1__len: usize) -> *mut FfiResult {
-    match answer(&*r, slice(p1, p1__len)) {
+pub unsafe extern "C" fn secq1vgens_answer(r: *const QReading) -> *mut FfiResult {
+    match answer(&*r, ) {
         Some(rows) => Box::into_raw(Box::new(FfiResult { rows })),
         None => ptr::null_mut(),
     }

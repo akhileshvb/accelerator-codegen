@@ -9,13 +9,12 @@
 //          COUNT(DISTINCT adsh) AS num_filings,
 //          AVG(line) AS avg_line_num
 //   FROM pre
-//   WHERE stmt = $1
+//   WHERE stmt IS NOT NULL
 //   GROUP BY stmt, rfile
 //   ORDER BY cnt DESC
 //
 // Query-specific notes (host contract):
 //  * CHAR(n) text: compared as bytes like VARCHAR, trailing spaces significant; the host delivers text unchanged (DuckDB: CHAR(n) is an alias of VARCHAR).
-//  * $1 is params.p1: text bytes.
 //  * Text order is bytes_lt: the host runs only under a C (byte) collation.
 #![allow(unused_imports)]
 use vstd::prelude::*;
@@ -48,8 +47,6 @@ pub struct Db {
 
 /// The query parameters.
 pub struct Params {
-    /// $1: text bytes
-    pub p1: Seq<u8>,
 }
 
 // ── The query ──
@@ -61,7 +58,7 @@ pub struct Tuple {
 
 /// The WHERE clause of the query, conjunct by conjunct in SQL order.
 pub open spec fn where_clause(db: Db, params: Params, pre: PreRow) -> bool {
-    &&& (pre.stmt is Some && pre.stmt->0 == params.p1)
+    &&& (pre.stmt is Some)
 }
 
 /// The FROM-clause tuples of the query (bag product) that satisfy WHERE.
