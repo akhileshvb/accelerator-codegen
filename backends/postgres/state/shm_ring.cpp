@@ -19,7 +19,18 @@ namespace {
 
 constexpr uint64_t kMagic = 0x53484d52494e4731ULL; // "SHMRING1"
 constexpr size_t kAlignment = 64;
-constexpr int kSpinIterations = 100;
+// A waiter polls this long (with a pause between checks) before it sleeps on the futex: a peer that answers
+// within it costs no sleep/wake round trip.
+constexpr auto kSpinFor = std::chrono::microseconds(40);
+constexpr int kPausesPerClockRead = 16;
+
+inline void CpuRelax() {
+#if defined(__x86_64__) || defined(__i386__)
+	__builtin_ia32_pause();
+#elif defined(__aarch64__)
+	asm volatile("yield");
+#endif
+}
 
 // Each chunk is a 4-byte header followed by its payload. The header holds the
 // payload length, with the top bit set on a message's last chunk.
@@ -92,11 +103,15 @@ bool ShmRing::HasSpace() const {
 // seq_cst operations on both sides guarantee that either the waker sees the
 // waiter or the waiter sees the change, so no wake-up is lost.
 bool ShmRing::Wait(Signal &signal, bool (ShmRing::*ready)() const, Clock::time_point deadline) {
-	for (int i = 0; i < kSpinIterations; i++) {
-		if ((this->*ready)() || closed_.load(std::memory_order_acquire)) {
-			return true;
+	const auto spin_end = std::min(deadline, Clock::now() + kSpinFor);
+	do {
+		for (int i = 0; i < kPausesPerClockRead; i++) {
+			if ((this->*ready)() || closed_.load(std::memory_order_acquire)) {
+				return true;
+			}
+			CpuRelax();
 		}
-	}
+	} while (Clock::now() < spin_end);
 	signal.waiters.fetch_add(1, std::memory_order_seq_cst);
 	bool ok = false;
 	while (true) {
