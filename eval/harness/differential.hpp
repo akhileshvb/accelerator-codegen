@@ -9,7 +9,7 @@
 #include "backends/duckdb/api/duckdb_runtime.hpp"
 #include "catalog/query_catalog.hpp"
 #include "duckdb.hpp"
-#include "eval/harness/suite.hpp"
+#include "eval/harness/suite_duckdb.hpp"
 
 namespace accelerator_codegen::aux_state::harness {
 

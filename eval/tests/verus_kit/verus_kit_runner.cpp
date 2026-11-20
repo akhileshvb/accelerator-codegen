@@ -62,7 +62,7 @@
 #include "substrate/aux/core/aux_maintenance_decision_log.hpp"
 #include "substrate/verus/kit/verus_kit.hpp"
 #include "catalog/query_catalog.hpp"
-#include "eval/harness/suite.hpp"
+#include "eval/harness/suite_duckdb.hpp"
 
 #include <algorithm>
 #include <atomic>
