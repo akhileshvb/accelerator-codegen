@@ -425,6 +425,68 @@ fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Para
     }
 }
 
+/// The row indices of the candidates, ordered by total descending (finite totals compare as their order keys).
+fn sort_cands(cands: &Vec<Cand>, indices: &Vec<usize>) -> (sorted: Vec<usize>)
+    requires
+        indices.len() == cands.len(),
+        forall|position: int| 0 <= position < indices.len() ==> (#[trigger] indices@[position]) as int == position,
+        forall|j: int| 0 <= j < cands.len() ==> rounded_as(cands[j].sum@, (#[trigger] cands[j]).cv_t@, cands[j].bits_t),
+    ensures
+        forall|j: int| 0 <= j < sorted.len() ==> (#[trigger] sorted@[j]) < cands.len(),
+        verus_common::sort::same_bag(sorted@, indices@),
+        forall|a: int, b: int| 0 <= a < b < sorted.len() ==> cands@[sorted@[a] as int].cv_t@ >= cands@[sorted@[b] as int].cv_t@,
+{
+    let ghost valid = |x: usize| x < cands.len();
+    let ghost le = |a: usize, b: usize| cands@[a as int].cv_t@ >= cands@[b as int].cv_t@;
+    proof {
+        assert forall|a: usize, b: usize, c: usize| valid(a) && valid(b) && valid(c)
+            && #[trigger] le(a, b) && #[trigger] le(b, c) implies le(a, c) by {}
+        assert forall|a: usize, b: usize| valid(a) && valid(b) implies #[trigger] le(a, b) || le(b, a) by {}
+    }
+    let mut keys: Vec<u64> = Vec::with_capacity(cands.len());
+    let mut finite = true;
+    let mut i: usize = 0;
+    while i < cands.len()
+        invariant
+            i <= cands.len(),
+            keys.len() == i,
+            forall|j: int| 0 <= j < cands.len() ==> rounded_as(cands[j].sum@, (#[trigger] cands[j]).cv_t@, cands[j].bits_t),
+            finite ==> forall|j: int| 0 <= j < i ==> (#[trigger] cands[j]).bits_t is Some && keys[j] as int == f64_key(cands[j].bits_t->0),
+        decreases cands.len() - i,
+    {
+        match cands[i].bits_t {
+            Some(bits) => keys.push(f64_key_of(bits)),
+            None => { finite = false; keys.push(0); },
+        }
+        i += 1;
+    }
+    let sorted = if finite {
+        let keys_ref = &keys;
+        let cands_ref = cands;
+        let compare = |a: usize, b: usize| -> (result: bool)
+            requires a < cands_ref.len(), b < cands_ref.len(), keys_ref.len() == cands_ref.len(),
+                forall|j: int| 0 <= j < cands_ref.len() ==> rounded_as(cands_ref[j].sum@, (#[trigger] cands_ref[j]).cv_t@, cands_ref[j].bits_t),
+                forall|j: int| 0 <= j < cands_ref.len() ==> (#[trigger] cands_ref[j]).bits_t is Some && keys_ref[j] as int == f64_key(cands_ref[j].bits_t->0),
+            ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
+        {
+            proof {
+                let (ba, bb) = (cands_ref[a as int].bits_t->0, cands_ref[b as int].bits_t->0);
+                lemma_f64_key_order(ba, bb);
+            }
+            keys_ref[a] >= keys_ref[b]
+        };
+        verus_common::sort::sort_idx(indices, &compare, Ghost(le), Ghost(valid))
+    } else {
+        let cands_ref = cands;
+        let compare = |a: usize, b: usize| -> (result: bool)
+            requires a < cands_ref.len(), b < cands_ref.len(),
+            ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
+        { !cands_ref[a].cv_t.lt(&cands_ref[b].cv_t) };
+        verus_common::sort::sort_idx(indices, &compare, Ghost(le), Ghost(valid))
+    };
+    sorted
+}
+
 /// The answer: the first 500 candidates in order (their averages rounded now), or None when one of them
 /// has a value that is no double.
 pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>)
@@ -456,19 +518,7 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
         indices.push(i);
         i += 1;
     }
-    let ghost valid = |x: usize| x < cands.len();
-    let ghost le = |a: usize, b: usize| cands@[a as int].cv_t@ >= cands@[b as int].cv_t@;
-    let cands_ref = &cands;
-    let compare = |a: usize, b: usize| -> (result: bool)
-        requires a < cands_ref.len(), b < cands_ref.len(),
-        ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
-    { !cands_ref[a].cv_t.lt(&cands_ref[b].cv_t) };
-    proof {
-        assert forall|a: usize, b: usize, c: usize| valid(a) && valid(b) && valid(c)
-            && #[trigger] le(a, b) && #[trigger] le(b, c) implies le(a, c) by {}
-        assert forall|a: usize, b: usize| valid(a) && valid(b) implies #[trigger] le(a, b) || le(b, a) by {}
-    }
-    let sorted = verus_common::sort::sort_idx(&indices, &compare, Ghost(le), Ghost(valid));
+    let sorted = sort_cands(&cands, &indices);
     proof {
         assert(sorted@.len() == n) by {
             lemma_sum_ones(sorted@);
@@ -477,9 +527,7 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
         }
         lemma_index_permutation(sorted@, indices@, n as nat);
         assert forall|a: int, b: int| 0 <= a < b < sorted.len() implies
-            orig[sorted@[a] as int].cv_t@ >= orig[sorted@[b] as int].cv_t@ by {
-            assert(le(sorted@[a], sorted@[b]));
-        }
+            orig[sorted@[a] as int].cv_t@ >= orig[sorted@[b] as int].cv_t@ by {}
     }
     let m = if sorted.len() < 500 { sorted.len() } else { 500 };
     // the first m candidates get their averages rounded (the rest are cut)
