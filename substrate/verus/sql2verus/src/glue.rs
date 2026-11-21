@@ -1288,7 +1288,7 @@ pub(crate) fn kit(m: &Model, prefix: &str, header: &str, accel_id: &str, workloa
     writeln!(w, "void *PrepareBuild(const kit::HeadFn &head_of, kit::Host &h) {{\n  BuildIn in;\n  in.Fill(h);\n  return {ps}_stage_build({});\n}}\n", pb.join(", ")).unwrap();
 
     // execute
-    writeln!(w, "template <class Call>\nbool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call call) {{").unwrap();
+    writeln!(w, "template <class Call>\nbool Run(const core::QueryArguments &a, const kit::RowFn &emit, Call call) {{").unwrap();
     let mut eargs: Vec<String> = vec![];
     for prm in &exec.params {
         let n: u32 = match prm.name.strip_prefix('p').and_then(|x| x.parse().ok()) {
@@ -1335,7 +1335,7 @@ pub(crate) fn kit(m: &Model, prefix: &str, header: &str, accel_id: &str, workloa
         }
     }
     writeln!(w, "  {p}_result *r = call({});\n  if (!r)\n    return false;", eargs.join(", ")).unwrap();
-    writeln!(w, "  const size_t n = {p}_result_len(r);\n  out.reserve(out.size() + n);\n  for (size_t i = 0; i < n; ++i) {{\n    core::AuxRow row;").unwrap();
+    writeln!(w, "  const size_t n = {p}_result_len(r);\n  core::AuxRow row;\n  row.values.reserve({});\n  for (size_t i = 0; i < n; ++i) {{\n    row.values.clear();", m.visible).unwrap();
     for (k, (rt, _, ty)) in m.outs.iter().take(m.visible).enumerate() {
         let acc = format!("{p}_result_c{k}");
         let line = match *rt {
@@ -1354,9 +1354,14 @@ pub(crate) fn kit(m: &Model, prefix: &str, header: &str, accel_id: &str, workloa
         };
         writeln!(w, "    {{\n      {line}\n    }}").unwrap();
     }
-    writeln!(w, "    out.push_back(std::move(row));\n  }}\n  {p}_result_free(r);\n  return true;\n}}\n").unwrap();
-    writeln!(w, "bool Execute(const void *s, const core::QueryArguments &a, std::vector<core::AuxRow> &out) {{\n  return Run(a, out, [&](auto... x) {{ return {p}_execute(static_cast<const {state_t} *>(s), x...); }});\n}}\n").unwrap();
-    writeln!(w, "bool Answer(const void *s, const core::QueryArguments &a, std::vector<core::AuxRow> &out) {{\n  return Run(a, out, [&](auto... x) {{ return {ps}_answer(static_cast<const {ps}_reading *>(s), x...); }});\n}}\n").unwrap();
+    writeln!(w, "    emit(row);\n  }}\n  {p}_result_free(r);\n  return true;\n}}\n").unwrap();
+    for (name, vec_name, call) in [
+        ("Execute", "ExecuteInto", format!("{p}_execute(static_cast<const {state_t} *>(s), x...)")),
+        ("Answer", "AnswerInto", format!("{ps}_answer(static_cast<const {ps}_reading *>(s), x...)")),
+    ] {
+        writeln!(w, "bool {vec_name}(const void *s, const core::QueryArguments &a, const kit::RowFn &emit) {{\n  return Run(a, emit, [&](auto... x) {{ return {call}; }});\n}}\n").unwrap();
+        writeln!(w, "bool {name}(const void *s, const core::QueryArguments &a, std::vector<core::AuxRow> &out) {{\n  return {vec_name}(s, a, [&](const core::AuxRow &row) {{ out.push_back(row); }});\n}}\n").unwrap();
+    }
 
     // ── registration ──
     let kind = |t: Ty| -> Res<&'static str> {
@@ -1405,7 +1410,7 @@ pub(crate) fn kit(m: &Model, prefix: &str, header: &str, accel_id: &str, workloa
     ] {
         writeln!(w, "        /* {name} */ {lam},").unwrap();
     }
-    writeln!(w, "    }},\n}};\n\nconst kit::Registrar kRegistrar(&kGlue);\n\n}} // namespace").unwrap();
+    writeln!(w, "    }},\n    ExecuteInto,\n    AnswerInto,\n}};\n\nconst kit::Registrar kRegistrar(&kGlue);\n\n}} // namespace").unwrap();
     Ok(w)
 }
 
