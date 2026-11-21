@@ -282,6 +282,7 @@ bool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call cal
   out.reserve(out.size() + n);
   for (size_t i = 0; i < n; ++i) {
     core::AuxRow row;
+    row.values.reserve(3);
     {
       const uint8_t *b0 = nullptr;
       size_t l0 = 0;
