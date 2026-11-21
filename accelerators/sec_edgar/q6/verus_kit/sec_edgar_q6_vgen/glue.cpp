@@ -398,7 +398,7 @@ void *PrepareBuild(const kit::HeadFn &head_of, kit::Host &h) {
 }
 
 template <class Call>
-bool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call call) {
+bool Run(const core::QueryArguments &a, const kit::RowFn &emit, Call call) {
   int64_t p1 = 0;
   if (!kit::ArgI64(a, 0, 0, p1))
     return false;
@@ -412,9 +412,10 @@ bool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call cal
   if (!r)
     return false;
   const size_t n = secq6vgen_result_len(r);
-  out.reserve(out.size() + n);
+  core::AuxRow row;
+  row.values.reserve(6);
   for (size_t i = 0; i < n; ++i) {
-    core::AuxRow row;
+    row.values.clear();
     {
       const uint8_t *b0 = nullptr;
       size_t l0 = 0;
@@ -443,18 +444,26 @@ bool Run(const core::QueryArguments &a, std::vector<core::AuxRow> &out, Call cal
       int64_t v5 = 0;
       row.values.push_back(secq6vgen_result_c5(r, i, &v5) ? kit::OutI64(v5) : kit::OutNull(core::AuxType::Int64));
     }
-    out.push_back(std::move(row));
+    emit(row);
   }
   secq6vgen_result_free(r);
   return true;
 }
 
+bool ExecuteInto(const void *s, const core::QueryArguments &a, const kit::RowFn &emit) {
+  return Run(a, emit, [&](auto... x) { return secq6vgen_execute(static_cast<const secq6vgen_state *>(s), x...); });
+}
+
 bool Execute(const void *s, const core::QueryArguments &a, std::vector<core::AuxRow> &out) {
-  return Run(a, out, [&](auto... x) { return secq6vgen_execute(static_cast<const secq6vgen_state *>(s), x...); });
+  return ExecuteInto(s, a, [&](const core::AuxRow &row) { out.push_back(row); });
+}
+
+bool AnswerInto(const void *s, const core::QueryArguments &a, const kit::RowFn &emit) {
+  return Run(a, emit, [&](auto... x) { return secq6vgens_answer(static_cast<const secq6vgens_reading *>(s), x...); });
 }
 
 bool Answer(const void *s, const core::QueryArguments &a, std::vector<core::AuxRow> &out) {
-  return Run(a, out, [&](auto... x) { return secq6vgens_answer(static_cast<const secq6vgens_reading *>(s), x...); });
+  return AnswerInto(s, a, [&](const core::AuxRow &row) { out.push_back(row); });
 }
 
 const kit::Glue kGlue = {
@@ -484,6 +493,8 @@ const kit::Glue kGlue = {
         /* heap_reset_peak */ []() { secq6vgens_heap_reset_peak(); },
         /* stage_adopt */ [](const void *hd, void *st) -> void * { return secq6vgens_stage_adopt(static_cast<const secq6vgens_head *>(hd), static_cast<secq6vgen_state *>(st)); },
     },
+    ExecuteInto,
+    AnswerInto,
 };
 
 const kit::Registrar kRegistrar(&kGlue);

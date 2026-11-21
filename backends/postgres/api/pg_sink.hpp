@@ -122,7 +122,7 @@ private:
             numeric_in, CStringGetDatum(text.c_str()),
             ObjectIdGetDatum(InvalidOid), Int32GetDatum(-1));
       }
-      return CStringGetTextDatum(text.c_str());
+      return PointerGetDatum(cstring_to_text_with_len(text.data(), static_cast<int>(text.size())));
     }
     return (Datum)0;
   }

@@ -20,6 +20,9 @@ namespace accel {
 struct ShmRing {
 	using Clock = std::chrono::steady_clock;
 
+	// How long a waiter polls before it sleeps on the futex, for every ring of this process (0: sleep at once).
+	static void SetSpinMicros(int microseconds);
+
 	// Bytes of memory needed for a ring with `capacity_bytes` of data space.
 	static size_t Size(size_t capacity_bytes);
 

@@ -5,6 +5,7 @@
 // from the front of `in` and throws std::runtime_error on malformed input.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,5 +36,21 @@ core::QueryArguments DecodeArguments(std::string_view &in);
 // u64 row_count | (u64 cell_count | AuxValue[cell_count])[row_count]
 void EncodeRows(const std::vector<core::AuxRow> &rows, std::string &out);
 std::vector<core::AuxRow> DecodeRows(std::string_view &in);
+
+// EncodeRows one row at a time: the row count is written when Finish() is called.
+class RowsEncoder {
+public:
+  explicit RowsEncoder(std::string &out);
+  void Add(const core::AuxRow &row);
+  void Finish();
+
+private:
+  std::string &out_;
+  std::size_t count_at_;
+  uint64_t count_ = 0;
+};
+
+// DecodeRows without the vector: `each` sees every row in turn, in one AuxRow that is reused between calls.
+void DecodeRowsEach(std::string_view &in, const std::function<void(const core::AuxRow &)> &each);
 
 } // namespace accelerator_codegen::aux_state::runtime

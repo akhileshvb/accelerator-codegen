@@ -223,8 +223,10 @@ struct Glue {
   // `emit` may be reused by the glue between calls (the sink copies cells out
   // before returning).  Same false-means-fallback contract as `execute`, and
   // false must be returned before the first emit.  When null the generic module
-  // uses `execute`.  Host-owned states only.
+  // uses `execute`.
   bool (*execute_into)(const void *state, const core::QueryArguments &, const RowFn &emit) = nullptr;
+  // The same for `answer` (a reading of a Verus store); when null the module uses `answer`.
+  bool (*answer_into)(const void *reading, const core::QueryArguments &, const RowFn &emit) = nullptr;
 };
 
 void Register(const Glue *glue);

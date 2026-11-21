@@ -96,7 +96,7 @@ ReadRequest DecodeRequest(std::string_view in) {
 void EncodeResponse(const ReadResponse &response, std::string &out) {
   Put<uint8_t>(out, response.served);
   if (response.served) {
-    runtime::EncodeRows(response.rows, out);
+    out += response.rows;
   } else {
     const auto cause = response.cause.substr(0, 255);
     Put<uint8_t>(out, static_cast<uint8_t>(cause.size()));
@@ -108,7 +108,8 @@ ReadResponse DecodeResponse(std::string_view in) {
   ReadResponse response;
   response.served = Get<uint8_t>(in) != 0;
   if (response.served) {
-    response.rows = runtime::DecodeRows(in);
+    response.rows.assign(in);
+    in = {};
   } else {
     const size_t size = Get<uint8_t>(in);
     if (in.size() < size) {

@@ -11,6 +11,7 @@
 #include "backends/postgres/api/pg_sink.hpp"
 #include "backends/postgres/engine/accelerator_tables.hpp"
 #include "backends/postgres/state/messages.hpp"
+#include "substrate/aux/runtime/wire.hpp"
 #include "backends/postgres/state/shard_gucs.hpp"
 #include "backends/postgres/state/shared.hpp"
 #include "substrate/aux/core/aux_execute_stats.hpp"
@@ -150,8 +151,11 @@ Remote RemoteRead(int index, uint32_t member, runtime::Epoch epoch, const core::
   }
   auto *return_set_info = reinterpret_cast<ReturnSetInfo *>(fcinfo->resultinfo);
   detail::PgSink sink(return_set_info->setResult, return_set_info->setDesc);
-  for (const auto &row : response.rows) {
-    sink.WriteRow(row);
+  std::string_view rows = response.rows;
+  try {
+    runtime::DecodeRowsEach(rows, [&](const core::AuxRow &row) { sink.WriteRow(row); });
+  } catch (const std::exception &e) {
+    ereport(ERROR, (errmsg("shard worker reply is corrupt: %s", e.what())));
   }
   return Remote::Served;
 }

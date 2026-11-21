@@ -68,7 +68,7 @@ private:
   void CommitLoop();
   void ReadLoop();
   void Serve(const std::string &message);
-  bool ReadWithin(runtime::AcceleratorRuntime &runtime, const ReadRequest &request, Clock::time_point deadline, std::vector<core::AuxRow> &rows);
+  bool ReadWithin(runtime::AcceleratorRuntime &runtime, const ReadRequest &request, Clock::time_point deadline, std::string &rows);
   void Touch();
 
   ShardSegment &segment;
