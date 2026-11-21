@@ -1076,7 +1076,7 @@ public:
       return;
     }
     ClearArgFailure();
-    if (glue.execute_into && !image->shared) {
+    if (const auto into = image->shared ? glue.answer_into : glue.execute_into) {
       // streamed: the glue emits (and may reuse) one row at a time
       bool begun = false;
       const RowFn emit = [&](const core::AuxRow &row) {
@@ -1086,7 +1086,7 @@ public:
         }
         sink.WriteRow(row);
       };
-      if (!glue.execute_into(image->state, arguments, emit)) {
+      if (!into(image->state, arguments, emit)) {
         NoteDecline();
         ExecuteFallback(services, arguments, sink);
         return;
