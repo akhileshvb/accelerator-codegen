@@ -14,6 +14,9 @@ verus! {
 /// The most groups a read of the answer keeps.
 pub const ANSWER_ROWS: usize = 500;
 
+/// A range this wide of sics is read from the ranked cells first.
+pub const WIDE_SICS: i128 = 200;
+
 /// The most ranked cells a walk looks at before the read goes to the groups of the range instead.
 pub const WALK_BUDGET: usize = 20000;
 
@@ -21,7 +24,7 @@ pub open spec fn qualifies(c: Cell, p: Params) -> bool {
     p.p1 <= c.sic as int <= p.p2 && c.nciks >= 2
 }
 
-pub open spec fn in_range(c: Cell, p: Params) -> bool {
+pub open spec fn in_sics(c: Cell, p: Params) -> bool {
     p.p1 <= c.sic as int <= p.p2
 }
 
@@ -62,6 +65,21 @@ pub open spec fn cell_seq(v: Seq<Arc<Cell>>) -> Seq<Cell> {
     v.map_values(|a: Arc<Cell>| *a)
 }
 
+/// What a finished walk leaves: the cells counted from the entries before m, the rest of the entries after them.
+pub open spec fn walk_post(es: Seq<(KeyView, Cell)>, cs: Seq<Arc<Cell>>, m: int, p: Params) -> bool {
+    &&& 0 <= m <= es.len()
+    &&& cell_seq(cs) == qual_cells(es.take(m), p)
+    &&& cs.len() <= ANSWER_ROWS
+    &&& (m == es.len() || cs.len() == ANSWER_ROWS)
+    &&& forall|i: int| 0 <= i < m && in_sics(#[trigger] es[i].1, p) ==> cell_rank(es[i].1) > i64::MIN
+    &&& (m == es.len() || (m > 0 && cell_rank(es[m - 1].1) > i64::MIN
+        && forall|j: int| m <= j < es.len() ==> cell_rank(#[trigger] es[j].1) >= cell_rank(es[m - 1].1)))
+}
+
+pub open spec fn walk_done(es: Seq<(KeyView, Cell)>, cs: Seq<Arc<Cell>>, p: Params) -> bool {
+    exists|m: int| #[trigger] walk_post(es, cs, m, p)
+}
+
 /// The ranked cells of a class from the first to the ones that make the answer: the groups of the range with at
 /// least two companies, cut at the first five hundred.  None when the walk meets a cell in the range that is
 /// not ranked by its total, or looks at too many.
@@ -73,15 +91,7 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
         forall|i: int| 0 <= i < ri.entries().len() ==> (#[trigger] ri.entries()[i]).0 == rkey(ri.entries()[i].1),
         forall|i: int| 0 <= i < ri.entries().len() ==> cell_derived((#[trigger] ri.entries()[i]).1),
     ensures
-        res matches Some(cs) ==> exists|m: int| {
-            &&& 0 <= m <= ri.entries().len()
-            &&& cell_seq(cs@) == qual_cells(ri.entries().take(m), p)
-            &&& cs.len() <= ANSWER_ROWS
-            &&& (m == ri.entries().len() || cs.len() == ANSWER_ROWS)
-            &&& forall|i: int| 0 <= i < m && in_range(#[trigger] ri.entries()[i].1, p) ==> cell_rank(ri.entries()[i].1) > i64::MIN
-            &&& (m == ri.entries().len() || (m > 0 && cell_rank(ri.entries()[m - 1].1) > i64::MIN
-                && forall|j: int| m <= j < ri.entries().len() ==> cell_rank(#[trigger] ri.entries()[j].1) >= cell_rank(ri.entries()[m - 1].1)))
-        },
+        res matches Some(cs) ==> walk_done(ri.entries(), cs@, p),
 {
     let ghost es = ri.entries();
     proof { ri.model(); }
@@ -104,7 +114,7 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
             p.p2 == p2 as int,
             forall|j: int| 0 <= j < es.len() ==> (#[trigger] es[j]).0 == rkey(es[j].1),
             forall|j: int| 0 <= j < es.len() ==> cell_derived((#[trigger] es[j]).1),
-            forall|j: int| 0 <= j < i && in_range(#[trigger] es[j].1, p) ==> cell_rank(es[j].1) > i64::MIN,
+            forall|j: int| 0 <= j < i && in_sics(#[trigger] es[j].1, p) ==> cell_rank(es[j].1) > i64::MIN,
             got.len() < ANSWER_ROWS,
         decreases cur.work(),
     {
@@ -116,6 +126,8 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
                     assert(es.skip(i).len() == 0);
                     assert(i == es.len());
                     assert(es.take(i) =~= es);
+                    assert(walk_post(ri.entries(), got@, i, p));
+                    assert(walk_done(ri.entries(), got@, p));
                 }
                 return Some(got);
             },
@@ -135,7 +147,7 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
                 visits += 1;
                 if inside {
                     proof {
-                        assert(in_range(es[i].1, p));
+                        assert(in_sics(es[i].1, p));
                     }
                     if cell.rank == i64::MIN {
                         return None;
@@ -151,11 +163,11 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
                         proof { assert(!qualifies(es[i].1, p)); }
                     }
                 } else {
-                    proof { assert(!in_range(es[i].1, p)); assert(!qualifies(es[i].1, p)); }
+                    proof { assert(!in_sics(es[i].1, p)); assert(!qualifies(es[i].1, p)); }
                 }
                 proof {
-                    assert forall|j: int| 0 <= j < i + 1 && in_range(#[trigger] es[j].1, p) implies cell_rank(es[j].1) > i64::MIN by {
-                        if j == i { assert(in_range(es[i].1, p)); }
+                    assert forall|j: int| 0 <= j < i + 1 && in_sics(#[trigger] es[j].1, p) implies cell_rank(es[j].1) > i64::MIN by {
+                        if j == i { assert(in_sics(es[i].1, p)); }
                     }
                     i = i + 1;
                 }
@@ -167,6 +179,8 @@ pub fn walk_ranked(ri: &Index<Cell>, p1: i64, p2: i64, Ghost(p): Ghost<Params>) 
                         assert forall|j: int| m <= j < es.len() implies cell_rank(#[trigger] es[j].1) >= cell_rank(es[m - 1].1) by {
                             assert(key_lt(es[m - 1].0, es[j].0));
                         }
+                        assert(walk_post(ri.entries(), got@, m, p));
+                        assert(walk_done(ri.entries(), got@, p));
                     }
                     return Some(got);
                 }

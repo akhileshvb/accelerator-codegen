@@ -17,6 +17,8 @@ use crate::walk::*;
 use std::sync::Arc;
 use verus_prooflib::ordered::{Index, Key, KeyView, key_lt, lemma_key_order};
 use crate::keys::*;
+use crate::ranked::*;
+use crate::top::WIDE_SICS;
 use verus_prooflib::ordered::lemma_ordered_unique;
 
 verus! {
@@ -672,9 +674,10 @@ pub fn emit_limited(cands: &Vec<Cand>, sorted: &Vec<usize>, m: usize, stmt: &[u8
 }
 
 /// The answer to the query for a parameter set, from the stored groups.
-pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8], c: &Consts, Ghost(db): Ghost<Db>) -> (r: Option<Vec<Out>>)
+pub fn answer(groups: &Index<Index<Cell>>, ranked: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8], c: &Consts, Ghost(db): Ghost<Db>) -> (r: Option<Vec<Out>>)
     requires
         rep(*groups, tot_db(db)),
+        rank_rep(*groups, *ranked),
         consts_ok(*c),
     ensures
         r matches Some(out) ==> query_result(db, params(p1 as int, p2 as int, p3@, p4@), out_view(out@)),
@@ -683,6 +686,11 @@ pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8
 {
     let ghost p = params(p1 as int, p2 as int, p3@, p4@);
     let ghost g = *groups;
+    if (p2 as i128) - (p1 as i128) >= WIDE_SICS {
+        if let Some(out) = crate::fast::answer_ranked(groups, ranked, p1, p2, p3, p4, c, Ghost(db)) {
+            return Some(out);
+        }
+    }
     let ok = make_key2(p4, p3);
     let rows: Vec<(Key, Arc<Cell>)> = match groups.get(&ok) {
         Some(a) => {

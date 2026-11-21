@@ -286,7 +286,7 @@ pub fn execute(
         r matches Some(out) ==> forall|i: int| 0 <= i < out.len() ==> out_fits(#[trigger] out_view(out@)[i]),
 {
     proof { use_type_invariant(s); }
-    answer(&s.groups, p1, p2, p3, p4, &*s.consts, Ghost(s.db@))
+    answer(&s.groups, &s.ranked, p1, p2, p3, p4, &*s.consts, Ghost(s.db@))
 }
 
 pub fn rescan_nums_by_adsh_keys(

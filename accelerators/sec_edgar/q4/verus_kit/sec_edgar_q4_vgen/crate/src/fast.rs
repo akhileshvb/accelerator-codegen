@@ -1,6 +1,8 @@
 // The answer of a wide range from the ranked cells: the first five hundred groups of the range in the
 // order of their totals, the rest of the answer left unread.
 use vstd::prelude::*;
+use std::sync::Arc;
+use verus_prooflib::wide::Wide;
 use verus_common::rel::*;
 use verus_common::sums::*;
 use verus_prooflib::float::*;
@@ -12,6 +14,7 @@ use crate::f64bits::*;
 use crate::facts::*;
 use crate::gen_obligations::*;
 use crate::gen_spec::*;
+use crate::numeric::*;
 use crate::keys::*;
 use crate::ranked::*;
 use crate::rec::*;
@@ -75,7 +78,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
         rank_rep(g, r),
         r.at(key2(p.p4, p.p3)) == Some(ri),
         0 <= m <= ri.entries().len(),
-        forall|i: int| 0 <= i < m && in_range(#[trigger] ri.entries()[i].1, p) ==> cell_rank(ri.entries()[i].1) > i64::MIN,
+        forall|i: int| 0 <= i < m && in_sics(#[trigger] ri.entries()[i].1, p) ==> cell_rank(ri.entries()[i].1) > i64::MIN,
         m == ri.entries().len() || (m > 0 && cell_rank(ri.entries()[m - 1].1) > i64::MIN
             && forall|j: int| m <= j < ri.entries().len() ==> cell_rank(#[trigger] ri.entries()[j].1) >= cell_rank(ri.entries()[m - 1].1)),
     ensures ({
@@ -103,7 +106,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
     lemma_qual_ranks(es, p);
     lemma_qual_distinct(es, p);
     // a cell of the range ranks after the first rank
-    assert forall|i: int| 0 <= i < es.len() && in_range(#[trigger] es[i].1, p) implies cell_rank(es[i].1) > i64::MIN by {
+    assert forall|i: int| 0 <= i < es.len() && in_sics(#[trigger] es[i].1, p) implies cell_rank(es[i].1) > i64::MIN by {
         if i >= m {
             assert(key_lt(es[m - 1].0, es[i].0));
         }
@@ -115,7 +118,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
         &&& cell_rank(c) > i64::MIN
     } by {
         let i = choose|i: int| 0 <= i < es.len() && es[i].1 == c && qualifies(c, p);
-        assert(in_range(es[i].1, p));
+        assert(in_sics(es[i].1, p));
     }
     assert forall|a: int, b: int| 0 <= a < b < full_cells.len() implies full_cells[a].cv_t@ >= full_cells[b].cv_t@ by {
         let (ca, cb) = (full_cells[a], full_cells[b]);
@@ -144,7 +147,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
         let i = choose|i: int| 0 <= i < es.len() && es[i] == (rkey(c), c);
         assert(es[i].1 == c);
         assert(cell_derived(c)) by { lemma_cell_derived(g, tot, p.p4, p.p3, c); }
-        assert(in_range(c, p));
+        assert(in_sics(c, p));
         lemma_cell_rank_range(c);
     }
 }
@@ -161,7 +164,7 @@ pub proof fn lemma_top_answer(db: Db, p: Params, g: Index<Index<Cell>>, r: Index
         limited.len() == qual_cells(ri.entries().take(m), p).len(),
         forall|j: int| 0 <= j < limited.len() ==> row_ok(db, p, #[trigger] limited[j]),
         forall|j: int| 0 <= j < limited.len() ==> row_of_cell(#[trigger] limited[j], qual_cells(ri.entries().take(m), p)[j], p),
-        forall|i: int| 0 <= i < m && in_range(#[trigger] ri.entries()[i].1, p) ==> cell_rank(ri.entries()[i].1) > i64::MIN,
+        forall|i: int| 0 <= i < m && in_sics(#[trigger] ri.entries()[i].1, p) ==> cell_rank(ri.entries()[i].1) > i64::MIN,
         m == ri.entries().len() || (m > 0 && cell_rank(ri.entries()[m - 1].1) > i64::MIN
             && forall|j: int| m <= j < ri.entries().len() ==> cell_rank(#[trigger] ri.entries()[j].1) >= cell_rank(ri.entries()[m - 1].1)),
     ensures
@@ -228,6 +231,120 @@ pub proof fn lemma_top_answer(db: Db, p: Params, g: Index<Index<Cell>>, r: Index
     }
     assert(full_result(db, p, full));
     assert(limited == limit_rows(full, 500));
+}
+
+
+/// The answer to a wide range from the ranked cells; None leaves the read to the groups of the range.
+pub fn answer_ranked(groups: &Index<Index<Cell>>, ranked: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8], c: &Consts, Ghost(db): Ghost<Db>)
+    -> (r: Option<Vec<Out>>)
+    requires
+        rep(*groups, tot_db(db)),
+        rank_rep(*groups, *ranked),
+        consts_ok(*c),
+    ensures
+        r matches Some(out) ==> query_result(db, params(p1 as int, p2 as int, p3@, p4@), out_view(out@)),
+        r matches Some(out) ==> forall|i: int| 0 <= i < out.len() ==> out_fits(#[trigger] out_view(out@)[i]),
+{
+    let ghost p = params(p1 as int, p2 as int, p3@, p4@);
+    let ghost g = *groups;
+    let ok = make_key2(p4, p3);
+    let ri_arc = match ranked.get(&ok) { Some(a) => a, None => return None };
+    let ri: &Index<Cell> = &*ri_arc;
+    proof { lemma_class_entries(g, *ranked, tot_db(db), p4@, p3@, *ri); }
+    let cs = match walk_ranked(ri, p1, p2, Ghost(p)) { Some(v) => v, None => return None };
+    let ghost es = ri.entries();
+    let ghost m = choose|m: int| walk_post(es, cs@, m, p);
+    proof {
+        assert(walk_post(es, cs@, m, p));
+        lemma_top_cells(g, *ranked, tot_db(db), *ri, p, m);
+        lemma_qual_split(es, m, p);
+        assert(cell_seq(cs@) == qual_cells(es.take(m), p));
+        assert forall|j: int| 0 <= j < cs.len() implies {
+            &&& qualifies(*cs[j], p)
+            &&& cell_at(g, p.p4, p.p3, cs[j].sic as int, opt_bytes(cs[j].tlabel)) == Some(*cs[j])
+            &&& cell_derived(*cs[j])
+        } by {
+            let full_cells = qual_cells(es, p);
+            assert(cell_seq(cs@)[j] == *cs[j]);
+            assert(full_cells[j] == *cs[j]);
+            assert(full_cells.contains(*cs[j]));
+        }
+    }
+    let mut cands: Vec<Cand> = Vec::with_capacity(cs.len());
+    let mut i: usize = 0;
+    while i < cs.len()
+        invariant
+            i <= cs.len(),
+            cands.len() == i,
+            rep(g, tot_db(db)),
+            p.p3 == p3@ && p.p4 == p4@,
+            forall|j: int| 0 <= j < cs.len() ==> {
+                &&& qualifies(*cs[j], p)
+                &&& cell_at(g, p.p4, p.p3, cs[j].sic as int, opt_bytes(cs[j].tlabel)) == Some(*cs[j])
+                &&& cell_derived(*cs[j])
+            },
+            forall|j: int| 0 <= j < i ==> cand_sound(db, p, #[trigger] cands[j]) && !cands[j].avg_done
+                && cands[j].sic == Some(cs[j].sic) && opt_bytes(cands[j].tlabel) == opt_bytes(cs[j].tlabel)
+                && cands[j].cv_t@ == cs[j].cv_t@,
+        decreases cs.len() - i,
+    {
+        let cell = &*cs[i];
+        proof {
+            lemma_cell_sound(db, p, g, *cell);
+            assert(cell.count@ >= 2);
+            lemma_exists_quot(cell.sum@, cell.count@);
+        }
+        let ghost q = choose|q: int| quot_ok(cell.sum@, cell.count@, q);
+        let k = Cand {
+            sic: Some(cell.sic),
+            tlabel: match &cell.tlabel { Some(b) => Some(crate::rows::copy_bytes(b.as_slice())), None => None },
+            nciks: cell.nciks,
+            count: cell.count.dup(), sum: cell.sum.dup(), abs: cell.abs.dup(),
+            cv_t: cell.cv_t.dup(), bits_t: cell.bits_t,
+            avg_done: false, cv_a: Wide::zero(), bits_a: None, q: Ghost(q),
+        };
+        proof { assert(cand_sound(db, p, k)); }
+        cands.push(k);
+        i += 1;
+    }
+    let n = cands.len();
+    let ghost orig = cands@;
+    let mut r: usize = 0;
+    while r < n
+        invariant
+            r <= n, n == cands.len(), n == orig.len(),
+            consts_ok(*c),
+            forall|j: int| 0 <= j < n ==> cand_sound(db, p, #[trigger] cands[j]) && same_key(cands[j], orig[j]),
+            forall|j: int| 0 <= j < r ==> cands[j].avg_done,
+            forall|j: int| r <= j < n ==> cands[j] == orig[j] && !cands[j].avg_done,
+        decreases n - r,
+    {
+        let done = complete_avg(&cands[r], c, Ghost(db), Ghost(p));
+        cands.set(r, done);
+        r += 1;
+    }
+    let mut indices: Vec<usize> = Vec::with_capacity(n);
+    let mut x: usize = 0;
+    while x < n
+        invariant x <= n, indices.len() == x, forall|j: int| 0 <= j < x ==> (#[trigger] indices@[j]) as int == j,
+        decreases n - x,
+    {
+        indices.push(x);
+        x += 1;
+    }
+    let ghost limited = cands@.map_values(|k: Cand| cand_row(p, k));
+    proof {
+        assert forall|j: int| 0 <= j < n implies cand_sane(#[trigger] cands[j]) && row_ok(db, p, limited[j]) by {
+            lemma_cand_sane(db, p, cands[j]);
+            lemma_cand_ok(db, p, cands[j]);
+        }
+        assert forall|j: int| 0 <= j < n implies row_of_cell(#[trigger] limited[j], qual_cells(es.take(m), p)[j], p) by {
+            assert(cell_seq(cs@)[j] == *cs[j]);
+            assert(same_key(cands[j], orig[j]));
+        }
+        lemma_top_answer(db, p, g, *ranked, *ri, m, limited);
+    }
+    emit_limited(&cands, &indices, n, p3, Ghost(db), Ghost(p), Ghost(limited))
 }
 
 }
