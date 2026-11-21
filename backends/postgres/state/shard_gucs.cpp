@@ -3,6 +3,7 @@
 
 #include "backends/postgres/state/shard_gucs.hpp"
 #include "backends/postgres/state/shard_worker.hpp"
+#include "backends/postgres/state/shm_ring.hpp"
 
 extern "C" {
 #include <utils/guc.h>
@@ -21,6 +22,9 @@ int g_phase_maint_threads = 0;
 bool g_build_tuning = true;
 bool g_force_fallback = false;
 bool g_per_commit = true;
+int g_ring_spin_us = 500;
+
+void ApplyRingSpin(int microseconds, void *) { accel::ShmRing::SetSpinMicros(microseconds); }
 
 } // namespace
 
@@ -60,6 +64,11 @@ void DefineGucs() {
   DefineCustomIntVariable("accel.shard_idle_exit_s",
                           "A shard worker exits after this many idle seconds (0: never).", nullptr,
                           &g_idle_exit_s, 0, 0, 86400, PGC_SIGHUP, 0, nullptr, nullptr, nullptr);
+  DefineCustomIntVariable("accel.ring_spin_us",
+                          "How long a reader or a shard worker polls a message ring before it sleeps "
+                          "(0: sleep at once).",
+                          nullptr, &g_ring_spin_us, 500, 0, 100000, PGC_SIGHUP, 0, nullptr, ApplyRingSpin,
+                          nullptr);
   DefineCustomBoolVariable("accel.force_fallback",
                            "Answer every accelerated query from SQL (differential tests).", nullptr,
                            &g_force_fallback, false, PGC_USERSET, 0, nullptr, nullptr, nullptr);

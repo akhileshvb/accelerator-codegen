@@ -21,7 +21,7 @@ constexpr uint64_t kMagic = 0x53484d52494e4731ULL; // "SHMRING1"
 constexpr size_t kAlignment = 64;
 // A waiter polls this long (with a pause between checks) before it sleeps on the futex: a peer that answers
 // within it costs no sleep/wake round trip.
-constexpr auto kSpinFor = std::chrono::microseconds(500);
+std::atomic<int> g_spin_us{500};
 constexpr int kPausesPerClockRead = 16;
 
 inline void CpuRelax() {
@@ -102,8 +102,10 @@ bool ShmRing::HasSpace() const {
 // bumps `seq`, and issues FUTEX_WAKE only if `waiters` is non-zero. The
 // seq_cst operations on both sides guarantee that either the waker sees the
 // waiter or the waiter sees the change, so no wake-up is lost.
+void ShmRing::SetSpinMicros(int microseconds) { g_spin_us.store(microseconds, std::memory_order_relaxed); }
+
 bool ShmRing::Wait(Signal &signal, bool (ShmRing::*ready)() const, Clock::time_point deadline) {
-	const auto spin_end = std::min(deadline, Clock::now() + kSpinFor);
+	const auto spin_end = std::min(deadline, Clock::now() + std::chrono::microseconds(g_spin_us.load(std::memory_order_relaxed)));
 	do {
 		for (int i = 0; i < kPausesPerClockRead; i++) {
 			if ((this->*ready)() || closed_.load(std::memory_order_acquire)) {
