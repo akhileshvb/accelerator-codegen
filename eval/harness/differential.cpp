@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "eval/harness/float_order_ties.hpp"
-#include "eval/harness/suite.hpp"
+#include "eval/harness/suite_duckdb.hpp"
 #include "eval/harness/tpch_rf.hpp"
 #include "backends/duckdb/api/duckdb_runtime.hpp"
 #include "backends/duckdb/api/sql_fallback.hpp"

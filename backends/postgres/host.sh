@@ -57,9 +57,10 @@ cmd_up() {
   mkdir -p "${STATE}/data" "${STATE}/logs" "${ACCEL_BUILD_DIR:?}"
   if ! docker ps --format '{{.Names}}' | grep -qx "${NAME}"; then
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
-    local port seed=()
+    local port seed=() duckdb=()
     port="$(free_port)"
     [[ -z "${DUCKDB_SEED}" ]] || seed=(-v "${DUCKDB_SEED}:/accel-duckdb-seed:ro")
+    [[ ! -d "${DUCKDB_ROOT}" ]] || duckdb=(-v "${DUCKDB_ROOT}:/accel-duckdb:ro")
     docker run -d --name "${NAME}" \
       --shm-size="${ACCEL_PG_SHM_SIZE:-2g}" \
       -e POSTGRES_PASSWORD="${PASSWORD}" \
@@ -67,9 +68,8 @@ cmd_up() {
       -p "127.0.0.1:${port}:5432" \
       -v "${STATE}/data:/var/lib/postgresql/data" \
       -v "${ROOT}:/accel-src" \
-      -v "${DUCKDB_ROOT}:/accel-duckdb:ro" \
       -v "${ACCEL_BUILD_DIR}:/accel-build" \
-      "${seed[@]}" \
+      "${duckdb[@]}" "${seed[@]}" \
       "${IMAGE}" \
       -c shared_buffers="${ACCEL_PG_SHARED_BUFFERS:-256MB}" \
       -c work_mem=64MB -c maintenance_work_mem=256MB -c max_wal_size=2GB -c autovacuum=off \
