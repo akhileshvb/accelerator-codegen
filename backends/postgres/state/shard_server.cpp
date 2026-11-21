@@ -31,9 +31,15 @@ int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
 }
 
+constexpr std::size_t kExpectedRows = 128;
+
 struct RowCollector final : core::AuxRowSink {
   void Begin(const core::OutputSchema &) override {}
-  void WriteRow(const core::AuxRow &row) override { rows.push_back(row); }
+  void WriteRow(const core::AuxRow &row) override {
+    if (rows.empty())
+      rows.reserve(kExpectedRows);
+    rows.push_back(row);
+  }
   void End() override {}
   std::vector<core::AuxRow> rows;
 };
