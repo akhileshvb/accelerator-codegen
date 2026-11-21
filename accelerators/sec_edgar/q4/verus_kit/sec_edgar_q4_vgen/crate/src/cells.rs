@@ -10,6 +10,7 @@ use verus_common::sums::*;
 use verus_prooflib::ordered::{Index, Key, KeyView};
 use verus_prooflib::wide::Wide;
 use crate::engine::*;
+use crate::ranked::*;
 use crate::gen_obligations::params;
 use crate::numeric::*;
 use verus_prooflib::float::*;
@@ -422,12 +423,21 @@ proof fn lemma_cell_zero_rep(c: Cell, tot: Tot, uom: Seq<u8>, stmt: Seq<u8>)
     }
 }
 
+/// The stored cells are keyed by their own group.
+pub proof fn lemma_rep_keyed(g: Index<Index<Cell>>, tot: Tot)
+    requires rep(g, tot),
+    ensures cells_keyed(g),
+{
+}
+
 /// The groups with a record applied.
-pub fn apply_rec(g: &mut Index<Index<Cell>>, r: &Rec, k: &Consts, Ghost(tot): Ghost<Tot>)
-    requires rep(*old(g), tot), consts_ok(*k),
-    ensures rep(*final(g), tot_plus(tot, *r)),
+pub fn apply_rec(g: &mut Index<Index<Cell>>, rk: &mut Index<Index<Cell>>, r: &Rec, k: &Consts, Ghost(tot): Ghost<Tot>)
+    requires rep(*old(g), tot), rank_rep(*old(g), *old(rk)), consts_ok(*k),
+    ensures rep(*final(g), tot_plus(tot, *r)), rank_rep(*final(g), *final(rk)),
 {
     let ghost g0 = *g;
+    let ghost rk0 = *rk;
+    proof { lemma_rep_keyed(g0, tot); }
     let ghost (uom, stmt) = (r.uom@, r.stmt@);
     let ghost (sic, tl) = (r.sic as int, opt_bytes(r.tlabel));
     let ghost t2 = tot_plus(tot, *r);
@@ -458,11 +468,11 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, r: &Rec, k: &Consts, Ghost(tot): Gh
         None => empty_cell(r.sic, &r.tlabel),
     };
     proof {
-        match found {
+        match &found {
             Some(a) => {
-                assert(inner0.at(ik.view()) == Some(*a));
-                assert(cell_at(g0, uom, stmt, sic, tl) == Some(*a));
-                assert(cell_fields(*a, tot, uom, stmt));
+                assert(inner0.at(ik.view()) == Some(**a));
+                assert(cell_at(g0, uom, stmt, sic, tl) == Some(**a));
+                assert(cell_fields(**a, tot, uom, stmt));
                 assert forall|c0: int| #[trigger] c.ciks.at(ck(c0)) == a.ciks.at(ck(c0)) by {}
                 assert(cell_fields(c, tot, uom, stmt));
             },
@@ -497,14 +507,18 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, r: &Rec, k: &Consts, Ghost(tot): Gh
     let removed = cell_is_zero(&c);
     let ghost cell_pre = c;
     let ghost mut cell_new = c;
+    let mut next: Option<Arc<Cell>> = None;
     if removed {
         inner.remove(&ik);
     } else {
         seal(&mut c, k);
         proof { cell_new = c; }
-        inner.put(ik.share(), Arc::new(c));
+        let ac = Arc::new(c);
+        inner.put(ik.share(), ac.clone());
+        next = Some(ac);
     }
     g.put(ok.share(), Arc::new(inner));
+    rank_swap(rk, &ok, &found, &next);
     proof {
         let ghost g1 = *g;
         assert(g1.wf());
@@ -569,8 +583,31 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, r: &Rec, k: &Consts, Ghost(tot): Gh
             }
         }
     }
+    proof {
+        let ghost g1 = *g;
+        let ghost prev = arc_cell(&found);
+        let ghost nxt = arc_cell(&next);
+        assert(prev == cell_at(g0, uom, stmt, sic, tl)) by {
+            match found { Some(a) => {}, None => {} }
+        }
+        assert(nxt == if removed { None } else { Some(cell_new) });
+        assert forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl2: Option<Seq<u8>>| #[trigger] cell_at(g1, u, st, sc, tl2) ==
+            if u == uom && st == stmt && sc == sic && tl2 == tl { nxt } else { cell_at(g0, u, st, sc, tl2) } by {
+            if key2(u, st) == ok.view() {
+                lemma_key2_inj(u, st, uom, stmt);
+                if gkey(sc, tl2) == ik.view() {
+                    lemma_gkey_inj(sc, tl2, sic, tl);
+                } else {
+                    assert(!(sc == sic && tl2 == tl));
+                    assert(inner.at(gkey(sc, tl2)) == inner0.at(gkey(sc, tl2)));
+                }
+            } else {
+                assert(!(u == uom && st == stmt));
+            }
+        }
+        lemma_rank_step(g0, g1, rk0, *rk, uom, stmt, sic, tl, prev, nxt);
+    }
 }
-
 
 /// Totals that agree on every parameter set and group function represent the same groups.
 pub proof fn lemma_rep_ext(g: Index<Index<Cell>>, t1: Tot, t2: Tot)
@@ -586,23 +623,25 @@ pub open spec fn tot_recs(tot: Tot, l: Seq<Rec>) -> Tot {
     |p: Params, h: spec_fn(JK) -> int| tot(p, h) + rsum(l, p, h)
 }
 
-/// The groups with every record applied.
-pub fn apply_recs(g0: Index<Index<Cell>>, recs: &Vec<Rec>, k: &Consts, Ghost(tot0): Ghost<Tot>) -> (g: Index<Index<Cell>>)
-    requires rep(g0, tot0), consts_ok(*k),
-    ensures rep(g, tot_recs(tot0, recs@)),
+/// The groups and their ranked indexes with every record applied.
+pub fn apply_recs(g0: Index<Index<Cell>>, r0: Index<Index<Cell>>, recs: &Vec<Rec>, k: &Consts, Ghost(tot0): Ghost<Tot>)
+    -> (gr: (Index<Index<Cell>>, Index<Index<Cell>>))
+    requires rep(g0, tot0), rank_rep(g0, r0), consts_ok(*k),
+    ensures rep(gr.0, tot_recs(tot0, recs@)), rank_rep(gr.0, gr.1),
 {
     let mut g = g0;
+    let mut rk = r0;
     let mut i: usize = 0;
     proof {
         assert(recs@.take(0) =~= Seq::<Rec>::empty());
         lemma_rep_ext(g, tot0, tot_recs(tot0, recs@.take(0)));
     }
     while i < recs.len()
-        invariant i <= recs.len(), rep(g, tot_recs(tot0, recs@.take(i as int))), consts_ok(*k),
+        invariant i <= recs.len(), rep(g, tot_recs(tot0, recs@.take(i as int))), rank_rep(g, rk), consts_ok(*k),
         decreases recs.len() - i,
     {
         let ghost cur = tot_recs(tot0, recs@.take(i as int));
-        apply_rec(&mut g, &recs[i], k, Ghost(cur));
+        apply_rec(&mut g, &mut rk, &recs[i], k, Ghost(cur));
         proof {
             assert(recs@.take(i as int + 1) =~= recs@.take(i as int).push(recs@[i as int]));
             assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] tot_plus(cur, recs@[i as int])(p, h)
@@ -614,9 +653,8 @@ pub fn apply_recs(g0: Index<Index<Cell>>, recs: &Vec<Rec>, k: &Consts, Ghost(tot
         i += 1;
     }
     proof { assert(recs@.take(recs.len() as int) =~= recs@); }
-    g
+    (g, rk)
 }
-
 
 /// A shared version of the groups represents what the groups represent.
 pub proof fn lemma_rep_share(g: Index<Index<Cell>>, g2: Index<Index<Cell>>, tot: Tot)

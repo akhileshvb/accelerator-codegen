@@ -19,6 +19,7 @@ pub mod join_spec;
 pub mod jspec;
 pub mod rec;
 pub mod cells;
+pub mod ranked;
 pub mod algebra;
 pub mod emit;
 pub mod facts;

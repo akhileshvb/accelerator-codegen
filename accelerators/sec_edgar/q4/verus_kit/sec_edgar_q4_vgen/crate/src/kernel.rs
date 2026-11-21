@@ -26,6 +26,7 @@ use crate::keyset::*;
 use crate::lists::*;
 use crate::numeric::*;
 use crate::pairs::*;
+use crate::ranked::*;
 use crate::rec::*;
 use crate::rows::*;
 
@@ -35,6 +36,7 @@ pub struct State {
     subs: Index<Vec<SubRt>>,
     tags: Index<Vec<TagRt>>,
     groups: Index<Index<Cell>>,
+    ranked: Index<Index<Cell>>,
     consts: Arc<Consts>,
     db: Ghost<Db>,
 }
@@ -49,6 +51,7 @@ impl State {
         &&& bag_holds::<SubRt>(self.subs, self.db@.sub)
         &&& bag_holds::<TagRt>(self.tags, self.db@.tag)
         &&& rep(self.groups, tot_db(self.db@))
+        &&& rank_rep(self.groups, self.ranked)
         &&& consts_ok(*self.consts)
     }
 }
@@ -85,11 +88,12 @@ pub open spec fn pass_tot(tot0: Tot, nl: Seq<(NumRow, int)>, mult: int, st: Seq<
 }
 
 /// The groups with a pass of signed num rows applied, a chunk of rows at a time.
-pub fn run_pass(g0: Index<Index<Cell>>, nl: &Vec<(NumRt, i64)>, mult: i64, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<Vec<TagRt>>,
+pub fn run_pass(g0: Index<Index<Cell>>, r0: Index<Index<Cell>>, nl: &Vec<(NumRt, i64)>, mult: i64, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<Vec<TagRt>>,
     sides: &Vec<Side>, k: &Consts, Ghost(st): Ghost<Seq<SubRow>>, Ghost(tt): Ghost<Seq<TagRow>>, Ghost(tot0): Ghost<Tot>)
-    -> (g: Index<Index<Cell>>)
+    -> (gr: (Index<Index<Cell>>, Index<Index<Cell>>))
     requires
         rep(g0, tot0),
+        rank_rep(g0, r0),
         -1 <= mult <= 1,
         bag_holds::<SubRt>(*sub_bag, st),
         bag_holds::<TagRt>(*tag_bag, tt),
@@ -97,9 +101,11 @@ pub fn run_pass(g0: Index<Index<Cell>>, nl: &Vec<(NumRt, i64)>, mult: i64, sub_b
         consts_ok(*k),
         nl_ok(nl@),
     ensures
-        rep(g, pass_tot(tot0, nl_view(nl@), mult as int, st, tt, sides_spec(sides@))),
+        rep(gr.0, pass_tot(tot0, nl_view(nl@), mult as int, st, tt, sides_spec(sides@))),
+        rank_rep(gr.0, gr.1),
 {
     let mut g = g0;
+    let mut r = r0;
     let mut i: usize = 0;
     proof {
         assert(nl_view(nl@.take(0)) =~= Seq::<(NumRow, int)>::empty());
@@ -115,13 +121,14 @@ pub fn run_pass(g0: Index<Index<Cell>>, nl: &Vec<(NumRt, i64)>, mult: i64, sub_b
             consts_ok(*k),
             nl_ok(nl@),
             rep(g, pass_tot(tot0, nl_view(nl@.take(i as int)), mult as int, st, tt, sides_spec(sides@))),
+            rank_rep(g, r),
         decreases nl.len() - i,
     {
         let end = if nl.len() - i > CHUNK { i + CHUNK } else { nl.len() };
         let mut recs: Vec<Rec> = Vec::new();
         emit_pass(&mut recs, nl, i, end, mult, sub_bag, tag_bag, sides, &k.pows, Ghost(st), Ghost(tt));
         let ghost cur = pass_tot(tot0, nl_view(nl@.take(i as int)), mult as int, st, tt, sides_spec(sides@));
-        let g1 = apply_recs(g, &recs, k, Ghost(cur));
+        let (g1, r1) = apply_recs(g, r, &recs, k, Ghost(cur));
         proof {
             assert(nl_view(nl@.take(end as int)) =~= nl_view(nl@.take(i as int)) + nl_view(nl@.subrange(i as int, end as int)));
             assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] tot_recs(cur, recs@)(p, h)
@@ -136,10 +143,11 @@ pub fn run_pass(g0: Index<Index<Cell>>, nl: &Vec<(NumRt, i64)>, mult: i64, sub_b
             lemma_rep_ext(g1, tot_recs(cur, recs@), pass_tot(tot0, nl_view(nl@.take(end as int)), mult as int, st, tt, sides_spec(sides@)));
         }
         g = g1;
+        r = r1;
         i = end;
     }
     proof { assert(nl@.take(nl.len() as int) =~= nl@); }
-    g
+    (g, r)
 }
 
 pub open spec fn build_tot(rows: Seq<NumRow>, st: Seq<SubRow>, tt: Seq<TagRow>, sides: Sides) -> Tot {
@@ -148,16 +156,18 @@ pub open spec fn build_tot(rows: Seq<NumRow>, st: Seq<SubRow>, tt: Seq<TagRow>, 
 
 /// The groups of a whole database: its num rows passed through the join a chunk at a time.
 fn build_groups(nums: &Vec<NumRt>, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<Vec<TagRt>>,
-    sides: &Vec<Side>, k: &Consts, Ghost(st): Ghost<Seq<SubRow>>, Ghost(tt): Ghost<Seq<TagRow>>) -> (g: Index<Index<Cell>>)
+    sides: &Vec<Side>, k: &Consts, Ghost(st): Ghost<Seq<SubRow>>, Ghost(tt): Ghost<Seq<TagRow>>) -> (gr: (Index<Index<Cell>>, Index<Index<Cell>>))
     requires
         bag_holds::<SubRt>(*sub_bag, st),
         bag_holds::<TagRt>(*tag_bag, tt),
         sides_ok(sides@),
         consts_ok(*k),
     ensures
-        rep(g, build_tot(rows_v(nums@), st, tt, sides_spec(sides@))),
+        rep(gr.0, build_tot(rows_v(nums@), st, tt, sides_spec(sides@))),
+        rank_rep(gr.0, gr.1),
 {
     let mut g: Index<Index<Cell>> = Index::new();
+    let mut r: Index<Index<Cell>> = Index::new();
     let mut i: usize = 0;
     proof {
         assert(rows_v(nums@.take(0)) =~= Seq::<NumRow>::empty());
@@ -165,6 +175,8 @@ fn build_groups(nums: &Vec<NumRt>, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<
             zero_rep(tot_zero(), u, stm, sc, tl) by {}
         assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] build_tot(rows_v(nums@.take(0)), st, tt, sides_spec(sides@))(p, h) == tot_zero()(p, h) by {}
         lemma_rep_ext(g, tot_zero(), build_tot(rows_v(nums@.take(0)), st, tt, sides_spec(sides@)));
+        assert forall|u: Seq<u8>, stm: Seq<u8>, k: KeyView| #[trigger] rank_at(r, u, stm, k) is None by {}
+        assert forall|k: KeyView| #[trigger] r.at(k) is None by {}
     }
     while i < nums.len()
         invariant
@@ -174,13 +186,14 @@ fn build_groups(nums: &Vec<NumRt>, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<
             sides_ok(sides@),
             consts_ok(*k),
             rep(g, build_tot(rows_v(nums@.take(i as int)), st, tt, sides_spec(sides@))),
+            rank_rep(g, r),
         decreases nums.len() - i,
     {
         let end = if nums.len() - i > CHUNK { i + CHUNK } else { nums.len() };
         let mut recs: Vec<Rec> = Vec::new();
         emit_rows(&mut recs, nums, i, end, sub_bag, tag_bag, sides, &k.pows, Ghost(st), Ghost(tt));
         let ghost cur = build_tot(rows_v(nums@.take(i as int)), st, tt, sides_spec(sides@));
-        let g1 = apply_recs(g, &recs, k, Ghost(cur));
+        let (g1, r1) = apply_recs(g, r, &recs, k, Ghost(cur));
         proof {
             assert(rows_v(nums@.take(end as int)) =~= rows_v(nums@.take(i as int)) + rows_v(nums@.subrange(i as int, end as int)));
             assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] tot_recs(cur, recs@)(p, h)
@@ -191,10 +204,11 @@ fn build_groups(nums: &Vec<NumRt>, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<
             lemma_rep_ext(g1, tot_recs(cur, recs@), build_tot(rows_v(nums@.take(end as int)), st, tt, sides_spec(sides@)));
         }
         g = g1;
+        r = r1;
         i = end;
     }
     proof { assert(nums@.take(nums.len() as int) =~= nums@); }
-    g
+    (g, r)
 }
 
 /// The build's total is the tuples' total.
@@ -250,12 +264,12 @@ pub fn build(
     let mut sides: Vec<Side> = Vec::new();
     sides.push(Side { idx: pre_bag, b: 1, tab: Ghost(db.pre) });
     proof { assert(sides_spec(sides@) =~= new_sides(db.pre)); }
-    let groups = build_groups(&nums, &sub_bag, &tag_bag, &sides, &*consts, Ghost(db.sub), Ghost(db.tag));
+    let (groups, ranked) = build_groups(&nums, &sub_bag, &tag_bag, &sides, &*consts, Ghost(db.sub), Ghost(db.tag));
     proof {
         lemma_build_total(db, nums@);
         lemma_rep_ext(groups, build_tot(rows_v(nums@), db.sub, db.tag, sides_spec(sides@)), tot_db(db));
     }
-    Some(State { subs: sub_bag, tags: tag_bag, groups, consts, db: Ghost(db) })
+    Some(State { subs: sub_bag, tags: tag_bag, groups, ranked, consts, db: Ghost(db) })
 }
 
 pub fn execute(
@@ -411,16 +425,20 @@ pub fn apply(
         }
     }
     let shared = s.groups.share();
-    proof { lemma_rep_share(s.groups, shared, tot_db(db)); }
+    let shared_ranked = s.ranked.share();
+    proof {
+        lemma_rep_share(s.groups, shared, tot_db(db));
+        lemma_rank_share(s.groups, shared, s.ranked, shared_ranked);
+    }
     let ghost nlv = nl_view(nl@);
     let ghost dnv = nl_view(dn@);
     let ghost ssn = sides_spec(sides_new@);
     let ghost sso = sides_spec(sides_old@);
-    let g1 = run_pass(shared, &nl, 1, &subs2, &tags2, &sides_new, &*s.consts, Ghost(db2.sub), Ghost(db2.tag), Ghost(tot_db(db)));
+    let (g1, r1) = run_pass(shared, shared_ranked, &nl, 1, &subs2, &tags2, &sides_new, &*s.consts, Ghost(db2.sub), Ghost(db2.tag), Ghost(tot_db(db)));
     let ghost t1 = pass_tot(tot_db(db), nlv, 1, db2.sub, db2.tag, ssn);
-    let g2 = run_pass(g1, &nl, -1, &s.subs, &s.tags, &sides_old, &*s.consts, Ghost(db.sub), Ghost(db.tag), Ghost(t1));
+    let (g2, r2) = run_pass(g1, r1, &nl, -1, &s.subs, &s.tags, &sides_old, &*s.consts, Ghost(db.sub), Ghost(db.tag), Ghost(t1));
     let ghost t2 = pass_tot(t1, nlv, -1, db.sub, db.tag, sso);
-    let groups = run_pass(g2, &dn, 1, &s.subs, &s.tags, &sides_old, &*s.consts, Ghost(db.sub), Ghost(db.tag), Ghost(t2));
+    let (groups, ranked) = run_pass(g2, r2, &dn, 1, &s.subs, &s.tags, &sides_old, &*s.consts, Ghost(db.sub), Ghost(db.tag), Ghost(t2));
     proof {
         lemma_wanted_covers(num_delta@, pre_delta@, sub_delta@, tag_delta@);
         lemma_nums_cover(db2, nums_by_adsh_keys@, nums_by_adsh_rows@, nums_by_tag_keys@, nums_by_tag_rows@, nums_all@);
@@ -431,7 +449,7 @@ pub fn apply(
         assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] t3(p, h) == tot_db(db2)(p, h) by {}
         lemma_rep_ext(groups, t3, tot_db(db2));
     }
-    Ok(State { subs: subs2, tags: tags2, groups, consts: s.consts.clone(), db: Ghost(db2) })
+    Ok(State { subs: subs2, tags: tags2, groups, ranked, consts: s.consts.clone(), db: Ghost(db2) })
 }
 
 }

@@ -333,4 +333,30 @@ pub proof fn lemma_f64_key_order(a: u64, b: u64)
     }
 }
 
+
+/// The order key as a signed rank, smaller for larger doubles; it fits an i64 whatever the bits.
+pub open spec fn f64_rank(b: u64) -> int {
+    pow2(63) - f64_key(b)
+}
+
+pub fn f64_rank_of(bits: u64) -> (r: i64)
+    ensures r as int == f64_rank(bits),
+{
+    proof { lemma_pow2_consts(); }
+    let key = f64_key_of(bits);
+    (0x8000_0000_0000_0000u64 as i128 - key as i128) as i64
+}
+
+/// Finite doubles of a smaller rank are the larger ones.
+pub proof fn lemma_f64_rank_order(a: u64, b: u64)
+    requires
+        f64_finite(a),
+        f64_finite(b),
+        f64_rank(a) <= f64_rank(b),
+    ensures
+        f64_val(a) >= f64_val(b),
+{
+    lemma_f64_key_order(a, b);
+}
+
 }
