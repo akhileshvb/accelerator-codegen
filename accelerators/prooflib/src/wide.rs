@@ -392,6 +392,95 @@ fn trim(v: &mut Vec<u64>)
     }
 }
 
+/// Replacing limb i by v changes the value by (v - old) * pw(i).
+proof fn lemma_lm_set(s: Seq<u64>, i: nat, v: u64, n: nat)
+    requires i < s.len(), i < n,
+    ensures lm(s.update(i as int, v), n) == lm(s, n) + (v as int - s[i as int] as int) * pw(i),
+    decreases n,
+{
+    let t = s.update(i as int, v);
+    if n == i + 1 {
+        assert forall|j: int| 0 <= j < i implies #[trigger] get(t, j as nat) == get(s, j as nat) by {}
+        lemma_lm_prefix(t, s, i);
+        lemma_lm_step(t, i);
+        lemma_lm_step(s, i);
+        assert(get(t, i) == v as int && get(s, i) == s[i as int] as int);
+        assert((v as int) * pw(i) == (v as int - s[i as int] as int) * pw(i) + (s[i as int] as int) * pw(i)) by (nonlinear_arith);
+    } else {
+        lemma_lm_set(s, i, v, (n - 1) as nat);
+        assert(get(t, (n - 1) as nat) == get(s, (n - 1) as nat));
+        lemma_lm_step(t, (n - 1) as nat);
+        lemma_lm_step(s, (n - 1) as nat);
+    }
+}
+
+/// a / d and a % d, limb by limb from the top.
+fn div_mag_u64(a: &Vec<u64>, d: u64) -> (res: (Vec<u64>, u64))
+    requires d >= 1,
+    ensures
+        res.0.len() == a.len(),
+        lm(res.0@, a.len() as nat) * d + res.1 == lm(a@, a.len() as nat),
+        res.1 < d,
+{
+    let n = a.len();
+    let mut q: Vec<u64> = Vec::new();
+    let mut z: usize = 0;
+    while z < n
+        invariant z <= n, q.len() == z, forall|j: int| 0 <= j < z ==> q@[j] == 0u64,
+        decreases n - z,
+    {
+        q.push(0);
+        z += 1;
+    }
+    let mut rem: u64 = 0;
+    let mut i: usize = n;
+    proof { assert(0 * pw(n as nat) == 0); }
+    while i > 0
+        invariant
+            i <= n, q.len() == n, a.len() == n, rem < d, d >= 1,
+            forall|j: int| 0 <= j < i ==> q@[j] == 0u64,
+            lm(a@, n as nat) - lm(a@, i as nat) == (lm(q@, n as nat) - lm(q@, i as nat)) * d as int + rem as int * pw(i as nat),
+        decreases i,
+    {
+        i -= 1;
+        let cur: u128 = (rem as u128) * 0x1_0000_0000_0000_0000u128 + a[i] as u128;
+        let dd = d as u128;
+        let qj = cur / dd;
+        let nr = cur % dd;
+        proof {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(cur as int, dd as int);
+            vstd::arithmetic::div_mod::lemma_mod_bound(cur as int, dd as int);
+            assert(cur < dd * 0x1_0000_0000_0000_0000u128) by (nonlinear_arith)
+                requires cur == rem as u128 * 0x1_0000_0000_0000_0000u128 + a@[i as int] as u128, a@[i as int] as u128 <= 0xffff_ffff_ffff_ffffu128,
+                    (rem as u128) + 1 <= dd, ;
+            assert(qj < 0x1_0000_0000_0000_0000u128) by (nonlinear_arith)
+                requires cur as int == dd as int * qj as int + nr as int, nr as int >= 0, cur < dd * 0x1_0000_0000_0000_0000u128, dd >= 1;
+        }
+        let ghost old_q = q@;
+        let ghost old_rem = rem;
+        q.set(i, qj as u64);
+        rem = nr as u64;
+        proof {
+            let p = pw(i as nat);
+            lemma_lm_step(a@, i as nat);
+            lemma_lm_step(old_q, i as nat);
+            lemma_lm_set(old_q, i as nat, qj as u64, n as nat);
+            assert forall|j: int| 0 <= j < i implies #[trigger] get(q@, j as nat) == get(old_q, j as nat) by {}
+            lemma_lm_prefix(q@, old_q, i as nat);
+            assert(get(old_q, i as nat) == 0);
+            let (ai, qq, rr, dn, ro) = (a@[i as int] as int, qj as int, nr as int, d as int, old_rem as int);
+            let b = 0x1_0000_0000_0000_0000int;
+            assert(ro * b + ai == dn * qq + rr);
+            assert((ro * b + ai) * p == ro * (b * p) + ai * p) by (nonlinear_arith);
+            assert((dn * qq + rr) * p == (qq * p) * dn + rr * p) by (nonlinear_arith);
+            assert((lm(old_q, n as nat) - lm(old_q, i as nat) + qq * p) * dn == (lm(old_q, n as nat) - lm(old_q, i as nat)) * dn + (qq * p) * dn) by (nonlinear_arith);
+            assert(ro * pw((i + 1) as nat) == ro * (b * p));
+        }
+    }
+    proof { assert(lm(a@, 0) == 0 && lm(q@, 0) == 0); assert(rem as int * pw(0) == rem as int); }
+    (q, rem)
+}
+
 /// The arbitrary-size representation behind `Wide`; prefer `Wide`.
 pub struct Big {
     neg: bool,
@@ -457,6 +546,18 @@ impl Big {
         let mag = self.mag.clone();
         proof { assert(mag@ == self.mag@); }
         Big { neg: self.neg, mag }
+    }
+
+    /// self / d and self % d for self >= 0.
+    fn div_small(&self, d: u64) -> (r: (Big, u64))
+        requires d >= 1, self@ >= 0,
+        ensures self@ == r.0@ * d as int + r.1 as int, 0 <= r.1 < d, r.0@ >= 0,
+    {
+        proof { use_type_invariant(self); lemma_lm_bound(self.mag@, self.mag.len() as nat); }
+        let (qm, rem) = div_mag_u64(&self.mag, d);
+        proof { lemma_lm_bound(qm@, qm.len() as nat); }
+        let q = Big::make(false, qm);
+        (q, rem)
     }
 
     pub fn neg(&self) -> (r: Big)
@@ -670,6 +771,30 @@ impl Wide {
             if let Some(c) = a.checked_mul(*b) { return Wide::Small(c); }
         }
         Wide::norm(self.to_big().mul(&o.to_big()))
+    }
+
+    /// self / d and self % d (a division with remainder; self >= 0, d >= 1).
+    pub fn divmod_u64(&self, d: u64) -> (r: (Wide, u64))
+        requires self@ >= 0, d >= 1,
+        ensures self@ == r.0@ * d as int + r.1 as int, 0 <= r.1 < d, r.0@ >= 0,
+    {
+        match self {
+            Wide::Small(x) => {
+                let dd = d as i128;
+                proof {
+                    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(*x as int, dd as int);
+                    vstd::arithmetic::div_mod::lemma_mod_bound(*x as int, dd as int);
+                    vstd::arithmetic::div_mod::lemma_div_pos_is_pos(*x as int, dd as int);
+                    assert((*x / dd) as int * dd as int == dd as int * (*x / dd) as int) by (nonlinear_arith);
+                    assert(((*x % dd) as u64) as int == (*x % dd) as int);
+                }
+                (Wide::Small(*x / dd), (*x % dd) as u64)
+            },
+            Wide::Big(b) => {
+                let (q, r) = b.div_small(d);
+                (Wide::norm(q), r)
+            },
+        }
     }
 
     /// self == 0.
