@@ -364,6 +364,7 @@ pub fn cands_of_rows(rows: &Vec<(Key, Arc<Ent>)>, cvs: &Wide, Ghost(os): Ghost<S
 
 /// The answer of a class: the first 100 groups above the scalar in order of their totals, or None when one of
 /// them has a total that is no double.
+#[verifier::spinoff_prover]
 #[verifier::rlimit(1000)]
 pub fn finish_scan(cls: &Class, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>)
     -> (r: Option<Vec<Out>>)
@@ -387,14 +388,8 @@ pub fn finish_scan(cls: &Class, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghos
         assert(cls.k@ == es.len() as int);
         assert(cls.sr@ == sum(es, |e: Ent| e.cv@));
     }
-    // the scalar: the average of the companies' totals, rounded
-    let (q, cvs, bits_s) = if cls.k.is_pos() {
-        let q = div_round(&cls.sr, &cls.k);
-        let (cvs, b) = round_value(&q, c);
-        (q, cvs, b)
-    } else {
-        (Wide::zero(), Wide::zero(), None)
-    };
+    // the scalar: the class's stored rounded average of the companies' totals
+    let (q, cvs, bits_s) = (cls.avg.dup(), cls.cvs.dup(), cls.bits_s);
     proof {
         if es.len() > 0 { lemma_abs_sum_cv(es); }
     }
@@ -771,13 +766,7 @@ pub fn finish_fast(cls: &Class, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghos
         assert(cls.k@ == es.len() as int);
         assert(cls.sr@ == sum(es, |e: Ent| e.cv@));
     }
-    let (q, cvs, bits_s) = if cls.k.is_pos() {
-        let q = div_round(&cls.sr, &cls.k);
-        let (cvs, b) = round_value(&q, c);
-        (q, cvs, b)
-    } else {
-        (Wide::zero(), Wide::zero(), None)
-    };
+    let (q, cvs, bits_s) = (cls.avg.dup(), cls.cvs.dup(), cls.bits_s);
     let ghost eo = ents_of(cls.ord);
     let ghost ents = cls.ord.entries();
     proof {
