@@ -49,6 +49,17 @@ pub fn flag_of(abs_sum: &Wide, count: &Wide, c: &Consts) -> (r: bool)
     requires consts_ok(*c),
     ensures r == cell_flag(abs_sum@, count@),
 {
+    proof {
+        assert(c.pows@[1500]@ == pow2(1500));
+        assert(c.pows@[32]@ == pow2(32));
+    }
+    if c.small_ok && !abs_sum.is_neg() && !count.is_neg() && !c.pows[1500].lt(abs_sum) && !c.pows[32].lt(count) {
+        proof {
+            lemma_float8_sum_safe_le(abs_sum@, pow2(1500));
+            lemma_float8_avg_safe_le(abs_sum@, count@, pow2(1500), pow2(32));
+        }
+        return true;
+    }
     count.is_zero() || cell_safe(abs_sum, count, &c.lim, c)
 }
 

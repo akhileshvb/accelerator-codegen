@@ -85,12 +85,15 @@ pub struct Consts {
     pub top: Wide,
     /// The largest double times 2^1074 (float8_avg_safe's bound).
     pub lim: Wide,
+    /// Whether every float aggregate of at most 2^1500 in magnitude and 2^32 rows is within the engine's bounds.
+    pub small_ok: bool,
 }
 
 pub open spec fn consts_ok(c: Consts) -> bool {
     &&& pows_ok(c.pows@)
     &&& c.top@ == (pow2(53) - 1) * pow2(2045)
     &&& c.lim@ == (pow2(53) - 1) * pow2(2045) * pow2(1074)
+    &&& (c.small_ok ==> float8_sum_safe(pow2(1500)) && float8_avg_safe(pow2(1500), pow2(32)))
 }
 
 pub fn consts_new() -> (c: Consts)
@@ -102,7 +105,11 @@ pub fn consts_new() -> (c: Consts)
         assert(pow2(53) == 0x20_0000_0000_0000int) by { lemma_pow2_consts(); }
     }
     let lim = top.mul(&pows[1074]);
-    Consts { pows, top, lim }
+    let a = &pows[1500];
+    let t = Wide::from_i128(4).mul(&pows[32].add(&Wide::from_i128(1))).mul(&pows[32].add(&Wide::from_i128(1))).mul(&pows[32].add(&Wide::from_i128(1))).mul(a).mul(a);
+    let small_ok = !top.lt(&a.add(a)) && !lim.lt(&t);
+    proof { assert(pows@[1500]@ == pow2(1500)); assert(pows@[32]@ == pow2(32)); }
+    Consts { pows, top, lim, small_ok }
 }
 
 /// |x| <= the largest double (at the spec's scale).
