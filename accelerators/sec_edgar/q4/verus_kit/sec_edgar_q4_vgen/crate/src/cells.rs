@@ -33,6 +33,7 @@ pub struct Cell {
     pub cv_t: Wide,
     pub bits_t: Option<u64>,
     pub safe: bool,
+    pub rank: i64,
 }
 
 pub type Tot = spec_fn(Params, spec_fn(JK) -> int) -> int;
@@ -134,6 +135,7 @@ pub open spec fn rounded_as(x: int, cv: int, bits: Option<u64>) -> bool {
 pub open spec fn cell_derived(c: Cell) -> bool {
     &&& rounded_as(c.sum@, c.cv_t@, c.bits_t)
     &&& c.safe == cell_flag(c.abs@, c.count@)
+    &&& c.rank as int == if c.bits_t is Some && c.safe { f64_rank(c.bits_t->0) } else { i64::MIN as int }
 }
 
 pub open spec fn cell_nonzero(c: Cell) -> bool {
@@ -247,7 +249,7 @@ fn copy_cell(c: &Cell) -> (r: Cell)
         forall|k: KeyView| #[trigger] r.ciks.at(k) == c.ciks.at(k),
         r.nciks == c.nciks,
         r.cs@ == c.cs@,
-        r.cv_t@ == c.cv_t@, r.bits_t == c.bits_t, r.safe == c.safe,
+        r.cv_t@ == c.cv_t@, r.bits_t == c.bits_t, r.safe == c.safe, r.rank == c.rank,
 {
     Cell {
         sic: c.sic,
@@ -261,6 +263,7 @@ fn copy_cell(c: &Cell) -> (r: Cell)
         cv_t: c.cv_t.dup(),
         bits_t: c.bits_t,
         safe: c.safe,
+        rank: c.rank,
     }
 }
 
@@ -286,6 +289,7 @@ fn empty_cell(sic: i64, tl: &Option<Vec<u8>>) -> (r: Cell)
         cv_t: Wide::zero(),
         bits_t: None,
         safe: false,
+        rank: 0,
     }
 }
 
@@ -387,12 +391,13 @@ fn seal(c: &mut Cell, k: &Consts)
     requires consts_ok(*k),
     ensures
         cell_derived(*final(c)),
-        *final(c) == (Cell { cv_t: final(c).cv_t, bits_t: final(c).bits_t, safe: final(c).safe, ..*old(c) }),
+        *final(c) == (Cell { cv_t: final(c).cv_t, bits_t: final(c).bits_t, safe: final(c).safe, rank: final(c).rank, ..*old(c) }),
 {
     let (cv, bits) = round_value(&c.sum, k);
     c.cv_t = cv;
     c.bits_t = bits;
     c.safe = flag_of(&c.abs, &c.count, k);
+    c.rank = match c.bits_t { Some(b) if c.safe => f64_rank_of(b), _ => i64::MIN };
 }
 
 /// A stored group carries its derived values.

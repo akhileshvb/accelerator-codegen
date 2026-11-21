@@ -342,7 +342,7 @@ pub open spec fn f64_rank(b: u64) -> int {
 pub fn f64_rank_of(bits: u64) -> (r: i64)
     ensures r as int == f64_rank(bits),
 {
-    proof { lemma_pow2_consts(); }
+    proof { lemma_pow2_consts() }
     let key = f64_key_of(bits);
     (0x8000_0000_0000_0000u64 as i128 - key as i128) as i64
 }

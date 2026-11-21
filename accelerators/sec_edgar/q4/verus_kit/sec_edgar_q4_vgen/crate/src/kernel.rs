@@ -175,8 +175,9 @@ fn build_groups(nums: &Vec<NumRt>, sub_bag: &Index<Vec<SubRt>>, tag_bag: &Index<
             zero_rep(tot_zero(), u, stm, sc, tl) by {}
         assert forall|p: Params, h: spec_fn(JK) -> int| #[trigger] build_tot(rows_v(nums@.take(0)), st, tt, sides_spec(sides@))(p, h) == tot_zero()(p, h) by {}
         lemma_rep_ext(g, tot_zero(), build_tot(rows_v(nums@.take(0)), st, tt, sides_spec(sides@)));
-        assert forall|u: Seq<u8>, stm: Seq<u8>, k: KeyView| #[trigger] rank_at(r, u, stm, k) is None by {}
         assert forall|k: KeyView| #[trigger] r.at(k) is None by {}
+        assert forall|u: Seq<u8>, stm: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, u, stm, sc, tl) is None by {}
+        lemma_rank_empty(g, r);
     }
     while i < nums.len()
         invariant

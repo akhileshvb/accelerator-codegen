@@ -69,7 +69,7 @@ pub open spec fn quot_ok(e: int, k: int, q: int) -> bool {
 }
 
 /// Some integer is the quotient rounded.
-proof fn lemma_exists_quot(e: int, k: int)
+pub proof fn lemma_exists_quot(e: int, k: int)
     requires k >= 1,
     ensures exists|q: int| #[trigger] quot_ok(e, k, q),
 {
@@ -88,7 +88,7 @@ proof fn lemma_exists_quot(e: int, k: int)
 }
 
 /// A rounded quotient is within the bound of float_within_div.
-proof fn lemma_avg_within(v: int, q: int, e: int, a: int, k: int)
+pub proof fn lemma_avg_within(v: int, q: int, e: int, a: int, k: int)
     requires
         k >= 1,
         2 * abs(q * k - e) <= k,
@@ -378,7 +378,7 @@ pub open spec fn cand_sane(k: Cand) -> bool {
     })
 }
 
-proof fn lemma_cand_sane(db: Db, p: Params, k: Cand)
+pub proof fn lemma_cand_sane(db: Db, p: Params, k: Cand)
     requires cand_sound(db, p, k),
     ensures cand_sane(k),
 {
@@ -399,7 +399,7 @@ pub open spec fn same_key(a: Cand, b: Cand) -> bool {
 }
 
 /// The candidate with its average rounded from the integer quotient.
-fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>) -> (r: Cand)
+pub fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>) -> (r: Cand)
     requires consts_ok(*c), cand_sound(db, p, *k), !k.avg_done,
     ensures cand_sound(db, p, r), r.avg_done, same_key(*k, r),
 {
@@ -569,15 +569,35 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
     }
     let ghost full = sorted_rows(p, cands@, sorted@);
     let ghost limited = if full.len() <= 500 { full } else { full.take(500) };
-    proof { assert(query_result(db, p, limited)); }
-    let mut out: Vec<Out> = Vec::new();
-    let mut k: usize = 0;
     proof {
+        assert(query_result(db, p, limited));
         assert(limited.len() == m);
         assert forall|j: int| 0 <= j < m implies limited[j] == cand_row(p, cands@[sorted@[j] as int]) by {
             assert(limited[j] == full[j]);
         }
     }
+    emit_limited(&cands, &sorted, m, stmt, Ghost(db), Ghost(p), Ghost(limited))
+}
+
+/// The answer rows of the candidates in the sorted order, once the first m of them have their averages rounded.
+pub fn emit_limited(cands: &Vec<Cand>, sorted: &Vec<usize>, m: usize, stmt: &[u8], Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(limited): Ghost<Seq<OutRow>>)
+    -> (r: Option<Vec<Out>>)
+    requires
+        p.p3 == stmt@,
+        m <= sorted.len(), m <= 500, m == limited.len(),
+        sorted.len() == cands.len(),
+        forall|j: int| 0 <= j < cands.len() ==> cand_sane(#[trigger] cands[j]),
+        forall|j: int| 0 <= j < m ==> cands[sorted@[j] as int].avg_done,
+        forall|j: int| 0 <= j < sorted.len() ==> (#[trigger] sorted@[j]) < cands.len(),
+        forall|j: int| 0 <= j < m ==> limited[j] == cand_row(p, cands@[sorted@[j] as int]),
+        query_result(db, p, limited),
+    ensures
+        r matches Some(out) ==> query_result(db, p, out_view(out@)),
+        r matches Some(out) ==> forall|i: int| 0 <= i < out.len() ==> out_fits(#[trigger] out_view(out@)[i]),
+        r is None ==> !answer_fits(db, p),
+{
+    let mut out: Vec<Out> = Vec::new();
+    let mut k: usize = 0;
     while k < m
         invariant
             k <= m, m <= sorted.len(), m <= 500, m == limited.len(),

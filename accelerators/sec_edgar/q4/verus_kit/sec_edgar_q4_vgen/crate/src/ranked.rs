@@ -33,12 +33,9 @@ pub proof fn lemma_sic_bytes_inj(a: i64, b: i64)
         requires a as u64 == b as u64;
 }
 
-/// Cells whose total is no double come first, then the doubles from the largest.
+/// Cells whose total is no double, or that the engine cannot aggregate, rank first; then the doubles from the largest.
 pub open spec fn cell_rank(c: Cell) -> int {
-    match c.bits_t {
-        Some(b) => f64_rank(b),
-        None => i64::MIN as int,
-    }
+    c.rank as int
 }
 
 /// The key of a cell in the ranked index of its class.
@@ -59,17 +56,11 @@ pub proof fn lemma_rkey_inj(c: Cell, d: Cell)
     lemma_gkey_inj(c.sic as int, opt_bytes(c.tlabel), d.sic as int, opt_bytes(d.tlabel));
 }
 
-/// A cell's rank fits the key's integer, and is not the smallest unless the cell's total is no double.
+/// A cell ranked after the first is a double, and safe.
 pub proof fn lemma_cell_rank_range(c: Cell)
     requires cell_derived(c),
-    ensures i64::MIN <= cell_rank(c) <= i64::MAX, c.bits_t is Some ==> i64::MIN < cell_rank(c),
+    ensures cell_rank(c) > i64::MIN ==> (c.bits_t is Some && c.safe && cell_rank(c) == f64_rank(c.bits_t->0)),
 {
-    if let Some(b) = c.bits_t {
-        lemma_pow2_consts();
-        lemma_decompose(b);
-        assert(f64_rank(b) == pow2(63) - f64_key(b));
-        assert(0 <= f64_mag_bits(b) < pow2(63));
-    }
 }
 
 /// The ranked entry of a class, if any.
@@ -93,7 +84,7 @@ pub open spec fn rank_rep(g: Index<Index<Cell>>, r: Index<Index<Cell>>) -> bool 
 pub fn rank_key(c: &Cell) -> (k: Key)
     ensures k.view() == rkey(*c),
 {
-    let number: i64 = match c.bits_t { Some(b) => f64_rank_of(b), None => i64::MIN };
+    let number: i64 = c.rank;
     let mut text: Vec<u8> = Vec::new();
     let x = c.sic as u64;
     text.push((x >> 56) as u8);
@@ -259,6 +250,19 @@ pub proof fn lemma_rank_share(g: Index<Index<Cell>>, g2: Index<Index<Cell>>, r: 
 {
     assert forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g2, u, st, sc, tl) == cell_at(g, u, st, sc, tl) by {}
     assert forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r2, u, st, k) == rank_at(r, u, st, k) by {}
+}
+
+
+/// Empty groups and empty ranked indexes are represented.
+pub proof fn lemma_rank_empty(g: Index<Index<Cell>>, r: Index<Index<Cell>>)
+    requires
+        r.wf(),
+        forall|k: KeyView| #[trigger] r.at(k) is None,
+        forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, u, st, sc, tl) is None,
+    ensures
+        rank_rep(g, r),
+{
+    assert forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r, u, st, k) is None by {}
 }
 
 }

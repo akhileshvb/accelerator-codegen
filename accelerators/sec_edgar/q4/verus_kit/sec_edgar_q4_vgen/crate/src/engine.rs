@@ -42,6 +42,16 @@ pub fn rows_safe(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>,
     true
 }
 
+/// The engine can aggregate every group when every stored cell of the range is safe (it always can).
+pub proof fn lemma_cells_safe(db: Db, p: Params, g: Index<Index<Cell>>)
+    requires
+        rep(g, tot_db(db)),
+        forall|sc: int, tl: Option<Seq<u8>>| p.p1 <= sc <= p.p2 && #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some ==>
+            cell_at(g, p.p4, p.p3, sc, tl)->0.safe,
+    ensures engine_safe(db, p),
+{
+}
+
 /// No answer exists when the engine cannot aggregate.
 pub proof fn lemma_unsafe_unanswerable(db: Db, p: Params)
     requires !engine_safe(db, p),

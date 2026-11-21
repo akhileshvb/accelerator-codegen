@@ -20,6 +20,8 @@ pub mod jspec;
 pub mod rec;
 pub mod cells;
 pub mod ranked;
+pub mod top;
+pub mod fast;
 pub mod algebra;
 pub mod emit;
 pub mod facts;
