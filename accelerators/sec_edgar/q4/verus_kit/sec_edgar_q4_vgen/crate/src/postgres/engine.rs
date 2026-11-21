@@ -40,6 +40,29 @@ fn cell_safe(abs_sum: &Wide, count: &Wide, lim: &Wide, c: &Consts) -> (r: bool)
     !lim.lt(&t)
 }
 
+/// The engine's verdict on a group's aggregates, which a cell carries: an empty group is safe, any other by cell_ok.
+pub open spec fn cell_flag(abs_sum: int, count: int) -> bool {
+    count == 0 || cell_ok(abs_sum, count)
+}
+
+pub fn flag_of(abs_sum: &Wide, count: &Wide, c: &Consts) -> (r: bool)
+    requires consts_ok(*c),
+    ensures r == cell_flag(abs_sum@, count@),
+{
+    proof {
+        assert(c.pows@[1500]@ == pow2(1500));
+        assert(c.pows@[32]@ == pow2(32));
+    }
+    if c.small_ok && !abs_sum.is_neg() && !count.is_neg() && !c.pows[1500].lt(abs_sum) && !c.pows[32].lt(count) {
+        proof {
+            lemma_float8_sum_safe_le(abs_sum@, pow2(1500));
+            lemma_float8_avg_safe_le(abs_sum@, count@, pow2(1500), pow2(32));
+        }
+        return true;
+    }
+    count.is_zero() || cell_safe(abs_sum, count, &c.lim, c)
+}
+
 /// A stored group is safe exactly when its stored aggregates are.
 proof fn lemma_group_safe_cell(db: Db, p: Params, c: Cell)
     requires
@@ -61,8 +84,6 @@ pub fn rows_safe(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>,
     ensures
         ok == engine_safe(db, p),
 {
-    let lim = c.top.mul(&c.pows[1074]);
-    proof { assert(c.pows@[1074]@ == pow2(1074)); }
     let mut i: usize = 0;
     while i < rows.len()
         invariant
@@ -70,12 +91,12 @@ pub fn rows_safe(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>,
             rep(g, tot_db(db)),
             consts_ok(*c),
             rows_cover(rows@, g, p),
-            lim@ == (pow2(53) - 1) * pow2(2045) * pow2(1074),
-            forall|j: int| 0 <= j < i ==> (#[trigger] rows[j]).1.count@ == 0 || cell_ok(rows[j].1.abs@, rows[j].1.count@),
+            forall|j: int| 0 <= j < i ==> (#[trigger] rows[j]).1.safe,
         decreases rows.len() - i,
     {
         let cell = &*rows[i].1;
-        if !cell.count.is_zero() && !cell_safe(&cell.abs, &cell.count, &lim, c) {
+        proof { lemma_cell_derived(g, tot_db(db), p.p4, p.p3, *cell); }
+        if !cell.safe {
             proof {
                 let (sc, tl) = (cell.sic as int, opt_bytes(cell.tlabel));
                 lemma_cell_sound(db, p, g, *cell);
@@ -92,27 +113,43 @@ pub fn rows_safe(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>,
         i += 1;
     }
     proof {
-        assert(engine_safe(db, p)) by {
-            reveal(float_safe);
-            reveal(groups_float_safe);
-            assert forall|gs: Option<int>, gt: Option<Seq<u8>>, gst: Option<Seq<u8>>|
-                #[trigger] group_count(db, p, gs, gt, gst) > 0 implies group_float_safe(db, p, gs, gt, gst) by {
-                lemma_count_as_group_sum(db, p, gs, gt, gst);
-                if !(gs is Some && p.p1 <= gs->0 <= p.p2 && gst == Some(p.p3)) {
-                    lemma_group_outside(db, p, gs, gt, gst, |t: Tuple| 1int);
-                }
-                let sc = gs->0;
-                if cell_at(g, p.p4, p.p3, sc, gt) is None {
-                    lemma_cell_absent(db, p, g, sc, gt);
-                }
-                let m = choose|m: int| 0 <= m < rows.len() && rows[m].1.sic as int == sc && opt_bytes(rows[m].1.tlabel) == gt;
-                let cell = rows[m].1;
-                lemma_cell_sound(db, p, g, *cell);
-                lemma_group_safe_cell(db, p, *cell);
-            }
+        assert forall|sc: int, tl: Option<Seq<u8>>| p.p1 <= sc <= p.p2 && #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some implies
+            cell_at(g, p.p4, p.p3, sc, tl)->0.safe by {
+            let m = choose|m: int| 0 <= m < rows.len() && rows[m].1.sic as int == sc && opt_bytes(rows[m].1.tlabel) == tl;
+            assert(cell_at(g, p.p4, p.p3, sc, tl) == Some(*rows[m].1));
         }
+        lemma_cells_safe(db, p, g);
     }
     true
+}
+
+/// The engine can aggregate every group when every stored cell of the range is safe.
+pub proof fn lemma_cells_safe(db: Db, p: Params, g: Index<Index<Cell>>)
+    requires
+        rep(g, tot_db(db)),
+        forall|sc: int, tl: Option<Seq<u8>>| p.p1 <= sc <= p.p2 && #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some ==>
+            cell_at(g, p.p4, p.p3, sc, tl)->0.safe,
+    ensures
+        engine_safe(db, p),
+{
+    reveal(float_safe);
+    reveal(groups_float_safe);
+    assert forall|gs: Option<int>, gt: Option<Seq<u8>>, gst: Option<Seq<u8>>|
+        #[trigger] group_count(db, p, gs, gt, gst) > 0 implies group_float_safe(db, p, gs, gt, gst) by {
+        lemma_count_as_group_sum(db, p, gs, gt, gst);
+        if !(gs is Some && p.p1 <= gs->0 <= p.p2 && gst == Some(p.p3)) {
+            lemma_group_outside(db, p, gs, gt, gst, |t: Tuple| 1int);
+        }
+        let sc = gs->0;
+        if cell_at(g, p.p4, p.p3, sc, gt) is None {
+            lemma_cell_absent(db, p, g, sc, gt);
+        }
+        let cell = cell_at(g, p.p4, p.p3, sc, gt)->0;
+        lemma_cell_sound(db, p, g, cell);
+        lemma_cell_derived(g, tot_db(db), p.p4, p.p3, cell);
+        lemma_group_safe_cell(db, p, cell);
+        assert(cell.safe);
+    }
 }
 
 /// No answer exists when the engine cannot aggregate.

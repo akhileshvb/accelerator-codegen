@@ -234,4 +234,129 @@ pub proof fn lemma_f64_val_eq(a: u64, b: u64)
     }
 }
 
+
+/// A finite double's magnitude does not decrease with its exponent and fraction fields.
+proof fn lemma_mag_mono(a: u64, b: u64)
+    requires
+        f64_finite(a),
+        f64_finite(b),
+        f64_mag_bits(a) <= f64_mag_bits(b),
+    ensures
+        f64_mag(a) <= f64_mag(b),
+{
+    lemma_pow2_consts();
+    lemma_decompose(a);
+    lemma_decompose(b);
+    let p52 = pow2(52);
+    let (ea, fa, eb, fb) = (f64_exp(a), f64_frac(a), f64_exp(b), f64_frac(b));
+    lemma_mod_bound(a as int / p52, 2048);
+    lemma_mod_bound(b as int / p52, 2048);
+    lemma_mod_bound(a as int, p52);
+    lemma_mod_bound(b as int, p52);
+    assert(ea < eb || (ea == eb && fa <= fb)) by (nonlinear_arith)
+        requires ea * p52 + fa <= eb * p52 + fb, 0 <= fa < p52, 0 <= fb < p52, 0 <= ea, 0 <= eb;
+    if ea == eb {
+        if ea != 0 {
+            lemma_pow2_pos((ea - 1) as nat);
+            let w = pow2((ea - 1) as nat);
+            assert((fa + p52) * w <= (fb + p52) * w) by (nonlinear_arith)
+                requires fa <= fb, w > 0;
+        }
+    } else {
+        lemma_pow2_pos((eb - 1) as nat);
+        let wb = pow2((eb - 1) as nat);
+        assert((fb + p52) * wb >= p52 * wb) by (nonlinear_arith)
+            requires fb >= 0, wb > 0;
+        assert(p52 * wb >= p52) by (nonlinear_arith)
+            requires wb >= 1, p52 > 0;
+        if ea == 0 {
+            assert(fa < p52 * wb);
+        } else {
+            lemma_pow2_pos((ea - 1) as nat);
+            lemma_pow2_mono(ea as nat, (eb - 1) as nat);
+            reveal_with_fuel(pow2, 2);
+            let wa = pow2((ea - 1) as nat);
+            assert(pow2(ea as nat) == 2 * wa);
+            assert((fa + p52) * wa < 2 * p52 * wa) by (nonlinear_arith)
+                requires fa < p52, wa > 0;
+            assert(2 * p52 * wa == p52 * pow2(ea as nat)) by (nonlinear_arith)
+                requires pow2(ea as nat) == 2 * wa;
+            assert(p52 * pow2(ea as nat) <= p52 * wb) by (nonlinear_arith)
+                requires pow2(ea as nat) <= wb, p52 > 0;
+        }
+    }
+}
+
+/// The order key of a double: an integer that orders finite doubles as their values, the two zeros together.
+pub open spec fn f64_key(b: u64) -> int {
+    if b as int / pow2(63) == 0 { pow2(63) + f64_mag_bits(b) } else { pow2(63) - f64_mag_bits(b) }
+}
+
+pub fn f64_key_of(bits: u64) -> (k: u64)
+    ensures k as int == f64_key(bits),
+{
+    proof { lemma_pow2_consts(); }
+    let mag = bits % 0x8000_0000_0000_0000u64;
+    if bits / 0x8000_0000_0000_0000u64 == 0 { 0x8000_0000_0000_0000u64 + mag } else { 0x8000_0000_0000_0000u64 - mag }
+}
+
+/// Finite doubles compare as their order keys do.
+pub proof fn lemma_f64_key_order(a: u64, b: u64)
+    requires
+        f64_finite(a),
+        f64_finite(b),
+    ensures
+        (f64_val(a) >= f64_val(b)) == (f64_key(a) >= f64_key(b)),
+{
+    lemma_pow2_consts();
+    lemma_decompose(a);
+    lemma_decompose(b);
+    lemma_mag_zero(a);
+    lemma_mag_zero(b);
+    lemma_mag_bound(a);
+    lemma_mag_bound(b);
+    let (sa, sb) = (a as int / pow2(63), b as int / pow2(63));
+    if sa == 0 && sb == 0 {
+        if f64_mag_bits(a) >= f64_mag_bits(b) {
+            lemma_mag_mono(b, a);
+        } else {
+            lemma_mag_mono(a, b);
+            if f64_mag(a) == f64_mag(b) { lemma_mag_inj(a, b); }
+        }
+    } else if sa == 1 && sb == 1 {
+        if f64_mag_bits(a) <= f64_mag_bits(b) {
+            lemma_mag_mono(a, b);
+        } else {
+            lemma_mag_mono(b, a);
+            if f64_mag(a) == f64_mag(b) { lemma_mag_inj(a, b); }
+        }
+    }
+}
+
+
+/// The order key as a signed rank, smaller for larger doubles; it fits an i64 whatever the bits.
+pub open spec fn f64_rank(b: u64) -> int {
+    pow2(63) - f64_key(b)
+}
+
+pub fn f64_rank_of(bits: u64) -> (r: i64)
+    ensures r as int == f64_rank(bits),
+{
+    proof { lemma_pow2_consts() }
+    let key = f64_key_of(bits);
+    (0x8000_0000_0000_0000u64 as i128 - key as i128) as i64
+}
+
+/// Finite doubles of a smaller rank are the larger ones.
+pub proof fn lemma_f64_rank_order(a: u64, b: u64)
+    requires
+        f64_finite(a),
+        f64_finite(b),
+        f64_rank(a) <= f64_rank(b),
+    ensures
+        f64_val(a) >= f64_val(b),
+{
+    lemma_f64_key_order(a, b);
+}
+
 }

@@ -17,6 +17,8 @@ use crate::walk::*;
 use std::sync::Arc;
 use verus_prooflib::ordered::{Index, Key, KeyView, key_lt, lemma_key_order};
 use crate::keys::*;
+use crate::ranked::*;
+use crate::top::WIDE_SICS;
 use verus_prooflib::ordered::lemma_ordered_unique;
 
 verus! {
@@ -52,14 +54,6 @@ pub open spec fn cand_row(p: Params, c: Cand) -> OutRow {
     }
 }
 
-/// cv is the double `bits` that nearest-rounds x, or x itself when x is no double.
-pub open spec fn rounded_as(x: int, cv: int, bits: Option<u64>) -> bool {
-    match bits {
-        Some(b) => f64_rounded(b, x) && f64_finite(b) && cv == f64_val(b),
-        None => !f64_in_range(x) && cv == x,
-    }
-}
-
 /// The candidate is a group of the query's answer: its aggregates are the group's, its total is rounded,
 /// and its average is rounded from the integer quotient q once computed.
 pub open spec fn cand_sound(db: Db, p: Params, k: Cand) -> bool {
@@ -77,7 +71,7 @@ pub open spec fn quot_ok(e: int, k: int, q: int) -> bool {
 }
 
 /// Some integer is the quotient rounded.
-proof fn lemma_exists_quot(e: int, k: int)
+pub proof fn lemma_exists_quot(e: int, k: int)
     requires k >= 1,
     ensures exists|q: int| #[trigger] quot_ok(e, k, q),
 {
@@ -96,7 +90,7 @@ proof fn lemma_exists_quot(e: int, k: int)
 }
 
 /// A rounded quotient is within the bound of float_within_div.
-proof fn lemma_avg_within(v: int, q: int, e: int, a: int, k: int)
+pub proof fn lemma_avg_within(v: int, q: int, e: int, a: int, k: int)
     requires
         k >= 1,
         2 * abs(q * k - e) <= k,
@@ -170,11 +164,10 @@ pub proof fn lemma_cand_ok(db: Db, p: Params, k: Cand)
 }
 
 /// The candidate rows of all groups with at least two companies.
-pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(g): Ghost<Index<Index<Cell>>>)
+pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(g): Ghost<Index<Index<Cell>>>)
     -> (cands: Vec<Cand>)
     requires
         rep(g, tot_db(db)),
-        consts_ok(*c),
         forall|j: int| 0 <= j < rows.len() ==> p.p1 <= (#[trigger] rows[j]).1.sic as int <= p.p2
             && cell_at(g, p.p4, p.p3, rows[j].1.sic as int, opt_bytes(rows[j].1.tlabel)) == Some(*rows[j].1),
         forall|j: int, m: int| 0 <= j < m < rows.len() ==>
@@ -189,14 +182,13 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
             group_count(db, p, gs, gt, Some(p.p3)) > 0 && #[trigger] having(db, p, gs, gt, Some(p.p3))
                 ==> exists|j: int| 0 <= j < cands.len() && opt_int(cands[j].sic) == gs && opt_bytes(cands[j].tlabel) == gt,
 {
-    let mut cands: Vec<Cand> = Vec::new();
+    let mut cands: Vec<Cand> = Vec::with_capacity(rows.len());
     let ghost mut src: Seq<int> = Seq::empty();
     let mut i: usize = 0;
     while i < rows.len()
         invariant
             i <= rows.len(),
             rep(g, tot_db(db)),
-            consts_ok(*c),
             forall|j: int| 0 <= j < rows.len() ==> p.p1 <= (#[trigger] rows[j]).1.sic as int <= p.p2
                 && cell_at(g, p.p4, p.p3, rows[j].1.sic as int, opt_bytes(rows[j].1.tlabel)) == Some(*rows[j].1),
             src.len() == cands.len(),
@@ -214,7 +206,7 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
                 lemma_cell_sound(db, p, g, *cell);
                 assert(cell.count@ >= 2);
             }
-            let (cvt, bt) = round_value(&cell.sum, c);
+            proof { lemma_cell_derived(g, tot_db(db), p.p4, p.p3, *cell); }
             proof { lemma_exists_quot(cell.sum@, cell.count@); }
             let ghost q = choose|q: int| quot_ok(cell.sum@, cell.count@, q);
             let k = Cand {
@@ -222,7 +214,7 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
                 tlabel: match &cell.tlabel { Some(b) => Some(crate::rows::copy_bytes(b.as_slice())), None => None },
                 nciks: cell.nciks,
                 count: cell.count.dup(), sum: cell.sum.dup(), abs: cell.abs.dup(),
-                cv_t: cvt, bits_t: bt,
+                cv_t: cell.cv_t.dup(), bits_t: cell.bits_t,
                 avg_done: false, cv_a: Wide::zero(), bits_a: None, q: Ghost(q),
             };
             proof { assert(cand_sound(db, p, k)); }
@@ -388,7 +380,7 @@ pub open spec fn cand_sane(k: Cand) -> bool {
     })
 }
 
-proof fn lemma_cand_sane(db: Db, p: Params, k: Cand)
+pub proof fn lemma_cand_sane(db: Db, p: Params, k: Cand)
     requires cand_sound(db, p, k),
     ensures cand_sane(k),
 {
@@ -409,11 +401,11 @@ pub open spec fn same_key(a: Cand, b: Cand) -> bool {
 }
 
 /// The candidate with its average rounded from the integer quotient.
-fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>) -> (r: Cand)
+pub fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>) -> (r: Cand)
     requires consts_ok(*c), cand_sound(db, p, *k), !k.avg_done,
     ensures cand_sound(db, p, r), r.avg_done, same_key(*k, r),
 {
-    let q = crate::divfast::div_round_fast(&k.sum, &k.count, c);
+    let q = crate::divfast::div_round_fast(&k.sum, &k.count);
     let (cva, ba) = round_value(&q, c);
     Cand {
         sic: k.sic,
@@ -423,6 +415,68 @@ fn complete_avg(k: &Cand, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Para
         cv_t: k.cv_t.dup(), bits_t: k.bits_t,
         avg_done: true, cv_a: cva, bits_a: ba, q: Ghost(q@),
     }
+}
+
+/// The row indices of the candidates, ordered by total descending (finite totals compare as their order keys).
+fn sort_cands(cands: &Vec<Cand>, indices: &Vec<usize>) -> (sorted: Vec<usize>)
+    requires
+        indices.len() == cands.len(),
+        forall|position: int| 0 <= position < indices.len() ==> (#[trigger] indices@[position]) as int == position,
+        forall|j: int| 0 <= j < cands.len() ==> rounded_as(cands[j].sum@, (#[trigger] cands[j]).cv_t@, cands[j].bits_t),
+    ensures
+        forall|j: int| 0 <= j < sorted.len() ==> (#[trigger] sorted@[j]) < cands.len(),
+        verus_common::sort::same_bag(sorted@, indices@),
+        forall|a: int, b: int| 0 <= a < b < sorted.len() ==> cands@[sorted@[a] as int].cv_t@ >= cands@[sorted@[b] as int].cv_t@,
+{
+    let ghost valid = |x: usize| x < cands.len();
+    let ghost le = |a: usize, b: usize| cands@[a as int].cv_t@ >= cands@[b as int].cv_t@;
+    proof {
+        assert forall|a: usize, b: usize, c: usize| valid(a) && valid(b) && valid(c)
+            && #[trigger] le(a, b) && #[trigger] le(b, c) implies le(a, c) by {}
+        assert forall|a: usize, b: usize| valid(a) && valid(b) implies #[trigger] le(a, b) || le(b, a) by {}
+    }
+    let mut keys: Vec<u64> = Vec::with_capacity(cands.len());
+    let mut finite = true;
+    let mut i: usize = 0;
+    while i < cands.len()
+        invariant
+            i <= cands.len(),
+            keys.len() == i,
+            forall|j: int| 0 <= j < cands.len() ==> rounded_as(cands[j].sum@, (#[trigger] cands[j]).cv_t@, cands[j].bits_t),
+            finite ==> forall|j: int| 0 <= j < i ==> (#[trigger] cands[j]).bits_t is Some && keys[j] as int == f64_key(cands[j].bits_t->0),
+        decreases cands.len() - i,
+    {
+        match cands[i].bits_t {
+            Some(bits) => keys.push(f64_key_of(bits)),
+            None => { finite = false; keys.push(0); },
+        }
+        i += 1;
+    }
+    let sorted = if finite {
+        let keys_ref = &keys;
+        let cands_ref = cands;
+        let compare = |a: usize, b: usize| -> (result: bool)
+            requires a < cands_ref.len(), b < cands_ref.len(), keys_ref.len() == cands_ref.len(),
+                forall|j: int| 0 <= j < cands_ref.len() ==> rounded_as(cands_ref[j].sum@, (#[trigger] cands_ref[j]).cv_t@, cands_ref[j].bits_t),
+                forall|j: int| 0 <= j < cands_ref.len() ==> (#[trigger] cands_ref[j]).bits_t is Some && keys_ref[j] as int == f64_key(cands_ref[j].bits_t->0),
+            ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
+        {
+            proof {
+                let (ba, bb) = (cands_ref[a as int].bits_t->0, cands_ref[b as int].bits_t->0);
+                lemma_f64_key_order(ba, bb);
+            }
+            keys_ref[a] >= keys_ref[b]
+        };
+        verus_common::sort::sort_idx(indices, &compare, Ghost(le), Ghost(valid))
+    } else {
+        let cands_ref = cands;
+        let compare = |a: usize, b: usize| -> (result: bool)
+            requires a < cands_ref.len(), b < cands_ref.len(),
+            ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
+        { !cands_ref[a].cv_t.lt(&cands_ref[b].cv_t) };
+        verus_common::sort::sort_idx(indices, &compare, Ghost(le), Ghost(valid))
+    };
+    sorted
 }
 
 /// The answer: the first 500 candidates in order (their averages rounded now), or None when one of them
@@ -456,19 +510,7 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
         indices.push(i);
         i += 1;
     }
-    let ghost valid = |x: usize| x < cands.len();
-    let ghost le = |a: usize, b: usize| cands@[a as int].cv_t@ >= cands@[b as int].cv_t@;
-    let cands_ref = &cands;
-    let compare = |a: usize, b: usize| -> (result: bool)
-        requires a < cands_ref.len(), b < cands_ref.len(),
-        ensures result == (cands_ref@[a as int].cv_t@ >= cands_ref@[b as int].cv_t@),
-    { !cands_ref[a].cv_t.lt(&cands_ref[b].cv_t) };
-    proof {
-        assert forall|a: usize, b: usize, c: usize| valid(a) && valid(b) && valid(c)
-            && #[trigger] le(a, b) && #[trigger] le(b, c) implies le(a, c) by {}
-        assert forall|a: usize, b: usize| valid(a) && valid(b) implies #[trigger] le(a, b) || le(b, a) by {}
-    }
-    let sorted = verus_common::sort::sort_idx(&indices, &compare, Ghost(le), Ghost(valid));
+    let sorted = sort_cands(&cands, &indices);
     proof {
         assert(sorted@.len() == n) by {
             lemma_sum_ones(sorted@);
@@ -477,9 +519,7 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
         }
         lemma_index_permutation(sorted@, indices@, n as nat);
         assert forall|a: int, b: int| 0 <= a < b < sorted.len() implies
-            orig[sorted@[a] as int].cv_t@ >= orig[sorted@[b] as int].cv_t@ by {
-            assert(le(sorted@[a], sorted@[b]));
-        }
+            orig[sorted@[a] as int].cv_t@ >= orig[sorted@[b] as int].cv_t@ by {}
     }
     let m = if sorted.len() < 500 { sorted.len() } else { 500 };
     // the first m candidates get their averages rounded (the rest are cut)
@@ -531,15 +571,35 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
     }
     let ghost full = sorted_rows(p, cands@, sorted@);
     let ghost limited = if full.len() <= 500 { full } else { full.take(500) };
-    proof { assert(query_result(db, p, limited)); }
-    let mut out: Vec<Out> = Vec::new();
-    let mut k: usize = 0;
     proof {
+        assert(query_result(db, p, limited));
         assert(limited.len() == m);
         assert forall|j: int| 0 <= j < m implies limited[j] == cand_row(p, cands@[sorted@[j] as int]) by {
             assert(limited[j] == full[j]);
         }
     }
+    emit_limited(&cands, &sorted, m, stmt, Ghost(db), Ghost(p), Ghost(limited))
+}
+
+/// The answer rows of the candidates in the sorted order, once the first m of them have their averages rounded.
+pub fn emit_limited(cands: &Vec<Cand>, sorted: &Vec<usize>, m: usize, stmt: &[u8], Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(limited): Ghost<Seq<OutRow>>)
+    -> (r: Option<Vec<Out>>)
+    requires
+        p.p3 == stmt@,
+        m <= sorted.len(), m <= 500, m == limited.len(),
+        sorted.len() == cands.len(),
+        forall|j: int| 0 <= j < cands.len() ==> cand_sane(#[trigger] cands[j]),
+        forall|j: int| 0 <= j < m ==> cands[sorted@[j] as int].avg_done,
+        forall|j: int| 0 <= j < sorted.len() ==> (#[trigger] sorted@[j]) < cands.len(),
+        forall|j: int| 0 <= j < m ==> limited[j] == cand_row(p, cands@[sorted@[j] as int]),
+        query_result(db, p, limited),
+    ensures
+        r matches Some(out) ==> query_result(db, p, out_view(out@)),
+        r matches Some(out) ==> forall|i: int| 0 <= i < out.len() ==> out_fits(#[trigger] out_view(out@)[i]),
+        r is None ==> !answer_fits(db, p),
+{
+    let mut out: Vec<Out> = Vec::new();
+    let mut k: usize = 0;
     while k < m
         invariant
             k <= m, m <= sorted.len(), m <= 500, m == limited.len(),
@@ -614,9 +674,10 @@ pub fn finish(mut cands: Vec<Cand>, stmt: &[u8], c: &Consts, Ghost(db): Ghost<Db
 }
 
 /// The answer to the query for a parameter set, from the stored groups.
-pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8], c: &Consts, Ghost(db): Ghost<Db>) -> (r: Option<Vec<Out>>)
+pub fn answer(groups: &Index<Index<Cell>>, ranked: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8], c: &Consts, Ghost(db): Ghost<Db>) -> (r: Option<Vec<Out>>)
     requires
         rep(*groups, tot_db(db)),
+        rank_rep(*groups, *ranked),
         consts_ok(*c),
     ensures
         r matches Some(out) ==> query_result(db, params(p1 as int, p2 as int, p3@, p4@), out_view(out@)),
@@ -625,6 +686,11 @@ pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8
 {
     let ghost p = params(p1 as int, p2 as int, p3@, p4@);
     let ghost g = *groups;
+    if (p2 as i128) - (p1 as i128) >= WIDE_SICS {
+        if let Some(out) = crate::fast::answer_ranked(groups, ranked, p1, p2, p3, p4, c, Ghost(db)) {
+            return Some(out);
+        }
+    }
     let ok = make_key2(p4, p3);
     let rows: Vec<(Key, Arc<Cell>)> = match groups.get(&ok) {
         Some(a) => {
@@ -690,7 +756,7 @@ pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8
         proof { lemma_unsafe_unanswerable(db, p); }
         return None;
     }
-    let cands = make_cands(&rows, c, Ghost(db), Ghost(p), Ghost(g));
+    let cands = make_cands(&rows, Ghost(db), Ghost(p), Ghost(g));
     finish(cands, p3, c, Ghost(db), Ghost(p))
 }
 
