@@ -8,12 +8,25 @@ use crate::facts::*;
 use crate::gen_obligations::*;
 use crate::gen_spec::*;
 use crate::numeric::*;
+use verus_prooflib::wide::Wide;
 use crate::walk::*;
 
 verus! {
 
 /// No float SUM / AVG of the query errors on this engine.
 pub open spec fn engine_safe(db: Db, p: Params) -> bool {
+    true
+}
+
+/// The engine's verdict on a group's aggregates, which a cell carries: no float aggregate of it errors.
+pub open spec fn cell_flag(abs_sum: int, count: int) -> bool {
+    true
+}
+
+pub fn flag_of(abs_sum: &Wide, count: &Wide, c: &Consts) -> (r: bool)
+    requires consts_ok(*c),
+    ensures r == cell_flag(abs_sum@, count@),
+{
     true
 }
 

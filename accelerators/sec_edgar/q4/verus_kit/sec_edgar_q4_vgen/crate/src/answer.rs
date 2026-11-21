@@ -52,14 +52,6 @@ pub open spec fn cand_row(p: Params, c: Cand) -> OutRow {
     }
 }
 
-/// cv is the double `bits` that nearest-rounds x, or x itself when x is no double.
-pub open spec fn rounded_as(x: int, cv: int, bits: Option<u64>) -> bool {
-    match bits {
-        Some(b) => f64_rounded(b, x) && f64_finite(b) && cv == f64_val(b),
-        None => !f64_in_range(x) && cv == x,
-    }
-}
-
 /// The candidate is a group of the query's answer: its aggregates are the group's, its total is rounded,
 /// and its average is rounded from the integer quotient q once computed.
 pub open spec fn cand_sound(db: Db, p: Params, k: Cand) -> bool {
@@ -170,11 +162,10 @@ pub proof fn lemma_cand_ok(db: Db, p: Params, k: Cand)
 }
 
 /// The candidate rows of all groups with at least two companies.
-pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(g): Ghost<Index<Index<Cell>>>)
+pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, Ghost(db): Ghost<Db>, Ghost(p): Ghost<Params>, Ghost(g): Ghost<Index<Index<Cell>>>)
     -> (cands: Vec<Cand>)
     requires
         rep(g, tot_db(db)),
-        consts_ok(*c),
         forall|j: int| 0 <= j < rows.len() ==> p.p1 <= (#[trigger] rows[j]).1.sic as int <= p.p2
             && cell_at(g, p.p4, p.p3, rows[j].1.sic as int, opt_bytes(rows[j].1.tlabel)) == Some(*rows[j].1),
         forall|j: int, m: int| 0 <= j < m < rows.len() ==>
@@ -189,14 +180,13 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
             group_count(db, p, gs, gt, Some(p.p3)) > 0 && #[trigger] having(db, p, gs, gt, Some(p.p3))
                 ==> exists|j: int| 0 <= j < cands.len() && opt_int(cands[j].sic) == gs && opt_bytes(cands[j].tlabel) == gt,
 {
-    let mut cands: Vec<Cand> = Vec::new();
+    let mut cands: Vec<Cand> = Vec::with_capacity(rows.len());
     let ghost mut src: Seq<int> = Seq::empty();
     let mut i: usize = 0;
     while i < rows.len()
         invariant
             i <= rows.len(),
             rep(g, tot_db(db)),
-            consts_ok(*c),
             forall|j: int| 0 <= j < rows.len() ==> p.p1 <= (#[trigger] rows[j]).1.sic as int <= p.p2
                 && cell_at(g, p.p4, p.p3, rows[j].1.sic as int, opt_bytes(rows[j].1.tlabel)) == Some(*rows[j].1),
             src.len() == cands.len(),
@@ -214,7 +204,7 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
                 lemma_cell_sound(db, p, g, *cell);
                 assert(cell.count@ >= 2);
             }
-            let (cvt, bt) = round_value(&cell.sum, c);
+            proof { lemma_cell_derived(g, tot_db(db), p.p4, p.p3, *cell); }
             proof { lemma_exists_quot(cell.sum@, cell.count@); }
             let ghost q = choose|q: int| quot_ok(cell.sum@, cell.count@, q);
             let k = Cand {
@@ -222,7 +212,7 @@ pub fn make_cands(rows: &Vec<(Key, Arc<Cell>)>, c: &Consts, Ghost(db): Ghost<Db>
                 tlabel: match &cell.tlabel { Some(b) => Some(crate::rows::copy_bytes(b.as_slice())), None => None },
                 nciks: cell.nciks,
                 count: cell.count.dup(), sum: cell.sum.dup(), abs: cell.abs.dup(),
-                cv_t: cvt, bits_t: bt,
+                cv_t: cell.cv_t.dup(), bits_t: cell.bits_t,
                 avg_done: false, cv_a: Wide::zero(), bits_a: None, q: Ghost(q),
             };
             proof { assert(cand_sound(db, p, k)); }
@@ -738,7 +728,7 @@ pub fn answer(groups: &Index<Index<Cell>>, p1: i64, p2: i64, p3: &[u8], p4: &[u8
         proof { lemma_unsafe_unanswerable(db, p); }
         return None;
     }
-    let cands = make_cands(&rows, c, Ghost(db), Ghost(p), Ghost(g));
+    let cands = make_cands(&rows, Ghost(db), Ghost(p), Ghost(g));
     finish(cands, p3, c, Ghost(db), Ghost(p))
 }
 

@@ -83,11 +83,14 @@ pub fn wide_of_bits(bits: u64, t: &Vec<Wide>) -> (w: Wide)
 pub struct Consts {
     pub pows: Vec<Wide>,
     pub top: Wide,
+    /// The largest double times 2^1074 (float8_avg_safe's bound).
+    pub lim: Wide,
 }
 
 pub open spec fn consts_ok(c: Consts) -> bool {
     &&& pows_ok(c.pows@)
     &&& c.top@ == (pow2(53) - 1) * pow2(2045)
+    &&& c.lim@ == (pow2(53) - 1) * pow2(2045) * pow2(1074)
 }
 
 pub fn consts_new() -> (c: Consts)
@@ -98,7 +101,8 @@ pub fn consts_new() -> (c: Consts)
     proof {
         assert(pow2(53) == 0x20_0000_0000_0000int) by { lemma_pow2_consts(); }
     }
-    Consts { pows, top }
+    let lim = top.mul(&pows[1074]);
+    Consts { pows, top, lim }
 }
 
 /// |x| <= the largest double (at the spec's scale).
