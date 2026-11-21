@@ -21,7 +21,7 @@ constexpr uint64_t kMagic = 0x53484d52494e4731ULL; // "SHMRING1"
 constexpr size_t kAlignment = 64;
 // A waiter polls this long (with a pause between checks) before it sleeps on the futex: a peer that answers
 // within it costs no sleep/wake round trip.
-constexpr auto kSpinFor = std::chrono::microseconds(40);
+constexpr auto kSpinFor = std::chrono::microseconds(500);
 constexpr int kPausesPerClockRead = 16;
 
 inline void CpuRelax() {
