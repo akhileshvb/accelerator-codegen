@@ -47,7 +47,7 @@ struct ReadRequest {
 struct ReadResponse {
   bool served = false;
   std::string cause; // when not served: why the worker declined
-  std::vector<core::AuxRow> rows;
+  std::string rows;  // when served: the rows, as runtime::RowsEncoder wrote them
 };
 
 void EncodeRequest(const ReadRequest &request, std::string &out);

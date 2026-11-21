@@ -1,5 +1,6 @@
 // GENERATED BACKEND
 #include "backends/postgres/state/shard_server.hpp"
+#include "substrate/aux/runtime/wire.hpp"
 
 #include <algorithm>
 #include <csignal>
@@ -31,17 +32,14 @@ int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
 }
 
-constexpr std::size_t kExpectedRows = 128;
-
-struct RowCollector final : core::AuxRowSink {
+// The rows of one read attempt, encoded as they arrive.
+struct EncodingSink final : core::AuxRowSink {
+  EncodingSink() : encoder(rows) {}
   void Begin(const core::OutputSchema &) override {}
-  void WriteRow(const core::AuxRow &row) override {
-    if (rows.empty())
-      rows.reserve(kExpectedRows);
-    rows.push_back(row);
-  }
+  void WriteRow(const core::AuxRow &row) override { encoder.Add(row); }
   void End() override {}
-  std::vector<core::AuxRow> rows;
+  std::string rows;
+  runtime::RowsEncoder encoder;
 };
 
 } // namespace
@@ -188,7 +186,7 @@ void ShardServer::ReadLoop() {
 // budget in one call; here in slices, so that a stopping worker is not held up
 // by a reader that waits for a build that will not finish.
 bool ShardServer::ReadWithin(runtime::AcceleratorRuntime &runtime, const ReadRequest &request, Clock::time_point deadline,
-                             std::vector<core::AuxRow> &rows) {
+                             std::string &rows) {
   constexpr uint64_t kSliceUs = 100'000;
   const auto budget_end = Clock::now() + std::chrono::microseconds(request.max_wait_us);
   for (;;) {
@@ -204,8 +202,9 @@ bool ShardServer::ReadWithin(runtime::AcceleratorRuntime &runtime, const ReadReq
     options.epoch = request.epoch;
     options.require_applied_through = request.epoch;
     options.max_wait_us = static_cast<uint64_t>(std::clamp<int64_t>(remaining_us, 0, kSliceUs));
-    RowCollector collected;
+    EncodingSink collected;
     if (runtime.Read(options, request.arguments, collected) == runtime::ReadResult::Served) {
+      collected.encoder.Finish();
       rows = std::move(collected.rows);
       return true;
     }
