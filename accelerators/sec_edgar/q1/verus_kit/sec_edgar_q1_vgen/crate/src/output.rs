@@ -22,7 +22,7 @@ pub open spec fn out_row(a: Agg) -> OutRow {
     }
 }
 
-pub open spec fn qualifies(a: Agg, p1: Seq<u8>) -> bool { a.s() == p1 && a.cnt > 0 }
+pub open spec fn qualifies(a: Agg) -> bool { a.cnt > 0 }
 
 pub proof fn lemma_vsum_plain(base: Seq<PreRow>, f: spec_fn(PreRow) -> int)
     ensures
@@ -36,20 +36,20 @@ pub proof fn lemma_row_ok(db: Db, params: Params, aggs: Seq<Agg>, cells: Index<i
     requires
         parts_ok(aggs, cells, db.pre, Seq::empty()),
         0 <= i < aggs.len(),
-        qualifies(aggs[i], params.p1),
+        qualifies(aggs[i]),
     ensures
         row_ok(db, params, out_row(aggs[i])),
 {
     let a = aggs[i];
     let gr = a.rf();
-    lemma_group_count_is(db, params, gr);
+    lemma_group_count_is(db, params, a.s(), gr);
     lemma_vsum_plain(db.pre, w_cnt(a.s(), a.rf()));
     lemma_vsum_plain(db.pre, w_lcnt(a.s(), a.rf()));
     lemma_vsum_plain(db.pre, w_lsum(a.s(), a.rf()));
-    lemma_group_lines(db, params, gr);
+    lemma_group_lines(db, params, a.s(), gr);
     lemma_filings_distinct(db, params, aggs, cells, i);
     assert(cells_ok(aggs, cells, db.pre, Seq::empty()));
-    assert(having(db, params, Some(params.p1), gr));
+    assert(having(db, params, Some(a.s()), gr));
 }
 
 /// Every nonempty group of the answer is listed with rows.
@@ -59,21 +59,22 @@ pub proof fn lemma_cover(db: Db, params: Params, aggs: Seq<Agg>, cells: Index<i1
         group_count(db, params, gs, gr) > 0,
     ensures
         0 <= i < aggs.len(),
-        qualifies(aggs[i], params.p1),
-        gs == Some(params.p1),
+        qualifies(aggs[i]),
+        gs == Some(aggs[i].s()),
         aggs[i].rf() == gr,
 {
-    if gs != Some(params.p1) { lemma_group_count_other(db, params, gs, gr); }
-    lemma_group_count_is(db, params, gr);
-    let w = w_cnt(params.p1, gr);
+    if gs is None { lemma_group_count_other(db, params, gs, gr); }
+    let s = gs->0;
+    lemma_group_count_is(db, params, s, gr);
+    let w = w_cnt(s, gr);
     let k = lemma_sum_nonzero_witness(db.pre, w);
-    assert(in_grp(db.pre[k], params.p1, gr));
-    assert(has_key(aggs, params.p1, gr)) by {
-        if !has_key(aggs, params.p1, gr) {
-            assert(!in_grp(db.pre[k], params.p1, gr));
+    assert(in_grp(db.pre[k], s, gr));
+    assert(has_key(aggs, s, gr)) by {
+        if !has_key(aggs, s, gr) {
+            assert(!in_grp(db.pre[k], s, gr));
         }
     }
-    let i = choose|i: int| 0 <= i < aggs.len() && (#[trigger] aggs[i]).s() == params.p1 && aggs[i].rf() == gr;
+    let i = choose|i: int| 0 <= i < aggs.len() && (#[trigger] aggs[i]).s() == s && aggs[i].rf() == gr;
     lemma_vsum_plain(db.pre, w_cnt(aggs[i].s(), aggs[i].rf()));
     assert(aggs[i].cnt as int == sum(db.pre, w));
     i
@@ -84,10 +85,10 @@ pub proof fn lemma_full(db: Db, params: Params, aggs: Seq<Agg>, cells: Index<i12
     requires
         parts_ok(aggs, cells, db.pre, Seq::empty()),
         out.len() == g.len(),
-        forall|k: int| 0 <= k < g.len() ==> 0 <= #[trigger] g[k] < aggs.len() && qualifies(aggs[g[k]], params.p1),
+        forall|k: int| 0 <= k < g.len() ==> 0 <= #[trigger] g[k] < aggs.len() && qualifies(aggs[g[k]]),
         forall|k: int| 0 <= k < g.len() ==> #[trigger] out[k] == out_row(aggs[g[k]]),
         forall|k: int, l: int| 0 <= k < l < g.len() ==> g[k] != g[l] && aggs[g[k]].cnt >= aggs[g[l]].cnt,
-        forall|i: int| 0 <= i < aggs.len() && qualifies(aggs[i], params.p1) ==> exists|k: int| 0 <= k < g.len() && g[k] == i,
+        forall|i: int| 0 <= i < aggs.len() && qualifies(aggs[i]) ==> exists|k: int| 0 <= k < g.len() && g[k] == i,
     ensures
         full_result(db, params, out),
 {
@@ -114,7 +115,7 @@ pub proof fn lemma_group_fits(db: Db, params: Params, aggs: Seq<Agg>, cells: Ind
         parts_ok(aggs, cells, db.pre, Seq::empty()),
         answer_fits(db, params),
         0 <= i < aggs.len(),
-        qualifies(aggs[i], params.p1),
+        qualifies(aggs[i]),
     ensures
         out_fits(out_row(aggs[i])),
 {
@@ -123,10 +124,10 @@ pub proof fn lemma_group_fits(db: Db, params: Params, aggs: Seq<Agg>, cells: Ind
     let ans = answer(db, params);
     assert(query_result(db, params, ans));
     let gr = aggs[i].rf();
-    lemma_group_count_is(db, params, gr);
+    lemma_group_count_is(db, params, aggs[i].s(), gr);
     lemma_vsum_plain(db.pre, w_cnt(aggs[i].s(), aggs[i].rf()));
-    assert(group_count(db, params, Some(params.p1), gr) > 0);
-    let k = choose|k: int| 0 <= k < ans.len() && (#[trigger] ans[k]).stmt == Some(params.p1) && ans[k].rfile == gr;
+    assert(group_count(db, params, Some(aggs[i].s()), gr) > 0);
+    let k = choose|k: int| 0 <= k < ans.len() && (#[trigger] ans[k]).stmt == Some(aggs[i].s()) && ans[k].rfile == gr;
     assert(row_ok(db, params, ans[k]));
     assert(out_fits(ans[k]));
     assert(ans[k] == out_row(aggs[i]));

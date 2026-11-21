@@ -10,44 +10,44 @@ use crate::steps::*;
 
 verus! {
 
-pub open spec fn p_where(params: Params, r: PreRow) -> bool { r.stmt == Some(params.p1) }
+pub open spec fn p_where(r: PreRow) -> bool { r.stmt is Some }
 
 pub proof fn lemma_tuples_sum(db: Db, params: Params, f: spec_fn(Tuple) -> int)
     ensures
-        sum(tuples(db, params), f) == sum(db.pre, |r: PreRow| if p_where(params, r) { f(Tuple { pre: r }) } else { 0 }),
+        sum(tuples(db, params), f) == sum(db.pre, |r: PreRow| if p_where(r) { f(Tuple { pre: r }) } else { 0 }),
 {
     let g = |pre: PreRow| tuples_1(db, params, pre);
     lemma_sum_flat_map(db.pre, g, f);
     assert(tuples(db, params) == flat(db.pre.map_values(g)));
     let per = |a: PreRow| sum(g(a), f);
-    let target = |r: PreRow| if p_where(params, r) { f(Tuple { pre: r }) } else { 0 };
+    let target = |r: PreRow| if p_where(r) { f(Tuple { pre: r }) } else { 0 };
     assert forall|a: PreRow| #[trigger] per(a) == target(a) by {
         lemma_sum_opt(where_clause(db, params, a), Tuple { pre: a }, f);
-        assert(where_clause(db, params, a) == p_where(params, a));
+        assert(where_clause(db, params, a) == p_where(a));
     }
     lemma_sum_ext_all(db.pre, per, target);
 }
 
 /// The group's COUNT(*) is its row count in the table.
-pub proof fn lemma_group_count_is(db: Db, params: Params, gr: Option<Seq<u8>>)
+pub proof fn lemma_group_count_is(db: Db, params: Params, s: Seq<u8>, gr: Option<Seq<u8>>)
     ensures
-        group_count(db, params, Some(params.p1), gr) == sum(db.pre, w_cnt(params.p1, gr)),
+        group_count(db, params, Some(s), gr) == sum(db.pre, w_cnt(s, gr)),
 {
-    let f = |t: Tuple| if t.pre.stmt == Some(params.p1) && t.pre.rfile == gr { 1int } else { 0 };
+    let f = |t: Tuple| if t.pre.stmt == Some(s) && t.pre.rfile == gr { 1int } else { 0 };
     lemma_tuples_sum(db, params, f);
     lemma_sum_ext_all(db.pre,
-        |r: PreRow| if p_where(params, r) { f(Tuple { pre: r }) } else { 0 }, w_cnt(params.p1, gr));
+        |r: PreRow| if p_where(r) { f(Tuple { pre: r }) } else { 0 }, w_cnt(s, gr));
 }
 
 pub proof fn lemma_group_count_other(db: Db, params: Params, gs: Option<Seq<u8>>, gr: Option<Seq<u8>>)
     requires
-        gs != Some(params.p1),
+        gs is None,
     ensures
         group_count(db, params, gs, gr) == 0,
 {
     let f = |t: Tuple| if t.pre.stmt == gs && t.pre.rfile == gr { 1int } else { 0 };
     lemma_tuples_sum(db, params, f);
-    let target = |r: PreRow| if p_where(params, r) { f(Tuple { pre: r }) } else { 0 };
+    let target = |r: PreRow| if p_where(r) { f(Tuple { pre: r }) } else { 0 };
     assert forall|i: int| 0 <= i < db.pre.len() implies target(#[trigger] db.pre[i]) == 0 by {}
     lemma_sum_zero(db.pre, target);
 }
@@ -55,27 +55,27 @@ pub proof fn lemma_group_count_other(db: Db, params: Params, gs: Option<Seq<u8>>
 pub open spec fn line_present(t: Tuple) -> int { if t.pre.line is Some { 1int } else { 0 } }
 pub open spec fn line_value(t: Tuple) -> int { if t.pre.line is Some { t.pre.line->0 } else { 0 } }
 
-pub proof fn lemma_group_lines(db: Db, params: Params, gr: Option<Seq<u8>>)
+pub proof fn lemma_group_lines(db: Db, params: Params, s: Seq<u8>, gr: Option<Seq<u8>>)
     ensures
-        group_sum(db, params, Some(params.p1), gr, |t: Tuple| if t.pre.line is Some { 1int } else { 0 })
-            == sum(db.pre, w_lcnt(params.p1, gr)),
-        group_sum(db, params, Some(params.p1), gr, |t: Tuple| if t.pre.line is Some { t.pre.line->0 } else { 0 })
-            == sum(db.pre, w_lsum(params.p1, gr)),
+        group_sum(db, params, Some(s), gr, |t: Tuple| if t.pre.line is Some { 1int } else { 0 })
+            == sum(db.pre, w_lcnt(s, gr)),
+        group_sum(db, params, Some(s), gr, |t: Tuple| if t.pre.line is Some { t.pre.line->0 } else { 0 })
+            == sum(db.pre, w_lsum(s, gr)),
 {
     let f1 = |t: Tuple| if t.pre.line is Some { 1int } else { 0 };
-    let g1 = |t: Tuple| if t.pre.stmt == Some(params.p1) && t.pre.rfile == gr { f1(t) } else { 0 };
+    let g1 = |t: Tuple| if t.pre.stmt == Some(s) && t.pre.rfile == gr { f1(t) } else { 0 };
     lemma_tuples_sum(db, params, g1);
     lemma_sum_ext_all(db.pre,
-        |r: PreRow| if p_where(params, r) { g1(Tuple { pre: r }) } else { 0 }, w_lcnt(params.p1, gr));
+        |r: PreRow| if p_where(r) { g1(Tuple { pre: r }) } else { 0 }, w_lcnt(s, gr));
     let f2 = |t: Tuple| if t.pre.line is Some { t.pre.line->0 } else { 0 };
-    let g2 = |t: Tuple| if t.pre.stmt == Some(params.p1) && t.pre.rfile == gr { f2(t) } else { 0 };
+    let g2 = |t: Tuple| if t.pre.stmt == Some(s) && t.pre.rfile == gr { f2(t) } else { 0 };
     lemma_tuples_sum(db, params, g2);
     lemma_sum_ext_all(db.pre,
-        |r: PreRow| if p_where(params, r) { g2(Tuple { pre: r }) } else { 0 }, w_lsum(params.p1, gr));
+        |r: PreRow| if p_where(r) { g2(Tuple { pre: r }) } else { 0 }, w_lsum(s, gr));
 }
 
-pub open spec fn vals_of(db: Db, params: Params, gr: Option<Seq<u8>>) -> Seq<Seq<u8>> {
-    group_vals_where(db, params, Some(params.p1), gr, |t: Tuple| t.pre.adsh is Some, |t: Tuple| t.pre.adsh->0)
+pub open spec fn vals_of(db: Db, params: Params, s: Seq<u8>, gr: Option<Seq<u8>>) -> Seq<Seq<u8>> {
+    group_vals_where(db, params, Some(s), gr, |t: Tuple| t.pre.adsh is Some, |t: Tuple| t.pre.adsh->0)
 }
 
 /// The values of group_vals_where, in terms of the table's rows.
@@ -85,7 +85,7 @@ pub proof fn lemma_gvw_contains(
 )
     ensures
         group_vals_where(db, params, gs, gr, keep, f).contains(y) <==> exists|i: int|
-            0 <= i < db.pre.len() && p_where(params, #[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
+            0 <= i < db.pre.len() && p_where(#[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
                 && keep(Tuple { pre: db.pre[i] }) && f(Tuple { pre: db.pre[i] }) == y,
 {
     let ts = tuples(db, params);
@@ -103,12 +103,12 @@ pub proof fn lemma_gvw_contains(
         assert(where_clause(db, params, db.pre[i]));
         lemma_singleton_contains(Tuple { pre: db.pre[i] }, ts[k]);
         assert(ts[k] == Tuple { pre: db.pre[i] });
-        assert(p_where(params, db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
+        assert(p_where(db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
             && keep(Tuple { pre: db.pre[i] }) && f(Tuple { pre: db.pre[i] }) == y);
     }
-    if exists|i: int| 0 <= i < db.pre.len() && p_where(params, #[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
+    if exists|i: int| 0 <= i < db.pre.len() && p_where(#[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
             && keep(Tuple { pre: db.pre[i] }) && f(Tuple { pre: db.pre[i] }) == y {
-        let i = choose|i: int| 0 <= i < db.pre.len() && p_where(params, #[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
+        let i = choose|i: int| 0 <= i < db.pre.len() && p_where(#[trigger] db.pre[i]) && db.pre[i].stmt == gs && db.pre[i].rfile == gr
             && keep(Tuple { pre: db.pre[i] }) && f(Tuple { pre: db.pre[i] }) == y;
         let t = Tuple { pre: db.pre[i] };
         assert(g(db.pre[i]) == seq![t]);
@@ -121,15 +121,15 @@ pub proof fn lemma_gvw_contains(
 }
 
 /// A filing is among the group's filings exactly when the group holds a row of it.
-pub proof fn lemma_vals_contains(db: Db, params: Params, gr: Option<Seq<u8>>, a: Seq<u8>)
+pub proof fn lemma_vals_contains(db: Db, params: Params, s: Seq<u8>, gr: Option<Seq<u8>>, a: Seq<u8>)
     ensures
-        vals_of(db, params, gr).contains(a) <==> sum(db.pre, w_cell(params.p1, gr, a)) > 0,
+        vals_of(db, params, s, gr).contains(a) <==> sum(db.pre, w_cell(s, gr, a)) > 0,
 {
-    lemma_gvw_contains(db, params, Some(params.p1), gr, |t: Tuple| t.pre.adsh is Some, |t: Tuple| t.pre.adsh->0, a);
-    let cell = w_cell(params.p1, gr, a);
+    lemma_gvw_contains(db, params, Some(s), gr, |t: Tuple| t.pre.adsh is Some, |t: Tuple| t.pre.adsh->0, a);
+    let cell = w_cell(s, gr, a);
     assert forall|i: int| 0 <= i < db.pre.len() implies cell(#[trigger] db.pre[i]) >= 0 by {}
-    if vals_of(db, params, gr).contains(a) {
-        let i = choose|i: int| 0 <= i < db.pre.len() && p_where(params, #[trigger] db.pre[i]) && db.pre[i].stmt == Some(params.p1)
+    if vals_of(db, params, s, gr).contains(a) {
+        let i = choose|i: int| 0 <= i < db.pre.len() && p_where(#[trigger] db.pre[i]) && db.pre[i].stmt == Some(s)
             && db.pre[i].rfile == gr && db.pre[i].adsh is Some && db.pre[i].adsh->0 == a;
         assert(db.pre[i].adsh == Some(a));
         assert(cell(db.pre[i]) == 1);
@@ -137,7 +137,7 @@ pub proof fn lemma_vals_contains(db: Db, params: Params, gr: Option<Seq<u8>>, a:
     }
     if sum(db.pre, cell) > 0 {
         let i = lemma_sum_nonzero_witness(db.pre, cell);
-        assert(p_where(params, db.pre[i]));
+        assert(p_where(db.pre[i]));
     }
 }
 
@@ -192,12 +192,11 @@ pub proof fn lemma_filings_distinct_with(db: Db, params: Params, aggs: Seq<Agg>,
         cells_ok(aggs, cells, db.pre, Seq::empty()),
         filings_ok(aggs, cells),
         0 <= i < aggs.len(),
-        aggs[i].s() == params.p1,
     ensures
-        aggs[i].filings as int == distinct_count(vals_of(db, params, aggs[i].rf())),
+        aggs[i].filings as int == distinct_count(vals_of(db, params, aggs[i].s(), aggs[i].rf())),
 {
     let gr = aggs[i].rf();
-    let vals = vals_of(db, params, gr);
+    let vals = vals_of(db, params, aggs[i].s(), gr);
     lemma_dedup(vals);
     let d = dedup(vals);
     let ks = d.map_values(|a: Seq<u8>| (gkey(i), a));
@@ -216,11 +215,11 @@ pub proof fn lemma_filings_distinct_with(db: Db, params: Params, aggs: Seq<Agg>,
         let c = vsum(db.pre, Seq::empty(), w_cell(aggs[i].s(), aggs[i].rf(), t));
         assert(cell_ok(cells.at((gkey(i), t)), c));
         lemma_sum_empty(Seq::<(PreRow, int)>::empty(), |d: (PreRow, int)| d.1 * w_cell(aggs[i].s(), aggs[i].rf(), t)(d.0));
-        assert(c == sum(db.pre, w_cell(params.p1, gr, t)));
-        let cell = w_cell(params.p1, gr, t);
+        assert(c == sum(db.pre, w_cell(aggs[i].s(), gr, t)));
+        let cell = w_cell(aggs[i].s(), gr, t);
         assert forall|q: int| 0 <= q < db.pre.len() implies cell(#[trigger] db.pre[q]) >= 0 by {}
         if sum(db.pre, cell) <= 0 { lemma_sum_nonneg(db.pre, cell); }
-        lemma_vals_contains(db, params, gr, t);
+        lemma_vals_contains(db, params, aggs[i].s(), gr, t);
         assert(d.contains(t));
         let j = choose|j: int| 0 <= j < d.len() && d[j] == t;
         assert(ks[j] == e.0);
@@ -230,14 +229,14 @@ pub proof fn lemma_filings_distinct_with(db: Db, params: Params, aggs: Seq<Agg>,
         let j = choose|j: int| 0 <= j < ks.len() && ks[j] == k;
         let a = d[j];
         assert(k == (gkey(i), a));
-        lemma_vals_contains(db, params, gr, a);
+        lemma_vals_contains(db, params, aggs[i].s(), gr, a);
         assert(d[j] == a);
         assert(d.contains(a));
         assert(vals.contains(a));
         lemma_sum_empty(Seq::<(PreRow, int)>::empty(), |d: (PreRow, int)| d.1 * w_cell(aggs[i].s(), aggs[i].rf(), a)(d.0));
         let c = vsum(db.pre, Seq::empty(), w_cell(aggs[i].s(), aggs[i].rf(), a));
         assert(cell_ok(cells.at((gkey(i), a)), c));
-        assert(c == sum(db.pre, w_cell(params.p1, gr, a)));
+        assert(c == sum(db.pre, w_cell(aggs[i].s(), gr, a)));
         assert(c > 0);
         assert(cells.at(k) is Some);
         let g = |e: (KeyView, i128)| if key(e) == k { f(e) } else { 0 };
@@ -254,9 +253,8 @@ pub proof fn lemma_filings_distinct(db: Db, params: Params, aggs: Seq<Agg>, cell
         cells_ok(aggs, cells, db.pre, Seq::empty()),
         filings_ok(aggs, cells),
         0 <= i < aggs.len(),
-        aggs[i].s() == params.p1,
     ensures
-        aggs[i].filings as int == distinct_count(vals_of(db, params, aggs[i].rf())),
+        aggs[i].filings as int == distinct_count(vals_of(db, params, aggs[i].s(), aggs[i].rf())),
 {
     lemma_filings_distinct_with(db, params, aggs, cells, i, filing_w(i));
 }

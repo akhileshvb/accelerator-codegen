@@ -33,7 +33,7 @@ void secq1vgen_free(secq1vgen_state *s);
 secq1vgen_state *secq1vgen_apply(const secq1vgen_state *s, size_t pre_delta__n, const uint8_t *pre_delta__row__adsh, const size_t *pre_delta__row__adsh__off, const uint8_t *pre_delta__row__adsh__null, const uint8_t *pre_delta__row__stmt, const size_t *pre_delta__row__stmt__off, const uint8_t *pre_delta__row__stmt__null, const uint8_t *pre_delta__row__rfile, const size_t *pre_delta__row__rfile__off, const uint8_t *pre_delta__row__rfile__null, const int64_t *pre_delta__row__line, const uint8_t *pre_delta__row__line__null, const int64_t *pre_delta__sign, int32_t *err);
 
 /* The query's answer on the state, or NULL (the host then answers with SQL). */
-secq1vgen_result *secq1vgen_execute(const secq1vgen_state *s, const uint8_t *p1, size_t p1__len);
+secq1vgen_result *secq1vgen_execute(const secq1vgen_state *s);
 
 /* How many rows the answer has. */
 size_t secq1vgen_result_len(const secq1vgen_result *r);
@@ -119,7 +119,7 @@ void secq1vgens_reading_free(secq1vgens_reading *x);
 
 /* The query's answer on the reading (THEOREM 5.4, gen_world.rs), or NULL (the host then
    answers with SQL). */
-secq1vgen_result *secq1vgens_answer(const secq1vgens_reading *r, const uint8_t *p1, size_t p1__len);
+secq1vgen_result *secq1vgens_answer(const secq1vgens_reading *r);
 
 /* Every kept version's state becomes invalid. */
 void secq1vgens_invalidate_all(const secq1vgens_store *st);

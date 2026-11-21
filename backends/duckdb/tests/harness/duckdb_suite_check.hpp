@@ -16,7 +16,7 @@
 #include "catalog/query_catalog.hpp"
 #include "duckdb.hpp"
 #include "eval/harness/differential.hpp"
-#include "eval/harness/suite.hpp"
+#include "eval/harness/suite_duckdb.hpp"
 #include "substrate/aux/runtime/thread_budget.hpp"
 #include "substrate/aux/core/aux_execute_stats.hpp"
 

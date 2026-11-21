@@ -64,8 +64,8 @@ pub open spec fn pre_input_seq_view(s: Seq<PreInput>) -> Seq<PreRow> {
 
 // ── Parameters and result ──
 
-pub open spec fn params(p1: Seq<u8>) -> Params {
-    Params { p1 }
+pub open spec fn params() -> Params {
+    Params {  }
 }
 
 pub open spec fn out_view(o: Seq<(Option<Vec<u8>>, Option<Vec<u8>>, i64, i64, Option<(i128, i128)>)>) -> Seq<OutRow> {
@@ -163,13 +163,12 @@ pub fn ob_build(
 /// outside the envelope, or when no correct answer exists or one overflows the result's types.
 pub fn ob_execute(
     s: &State,
-    p1: &[u8],
 ) -> (r: Option<Vec<(Option<Vec<u8>>, Option<Vec<u8>>, i64, i64, Option<(i128, i128)>)>>)
     ensures
-        r matches Some(out) ==> query_result(s.db(), params(p1@), out_view(out@)),
-        envelope(s.db()) && answer_fits(s.db(), params(p1@)) ==> r is Some,
+        r matches Some(out) ==> query_result(s.db(), params(), out_view(out@)),
+        envelope(s.db()) && answer_fits(s.db(), params()) ==> r is Some,
 {
-    kernel::execute(s, p1)
+    kernel::execute(s)
 }
 
 /// Apply one transaction: a state for db2; Err (the host then rebuilds) only outside
