@@ -442,7 +442,7 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, rk: &mut Index<Index<Cell>>, r: &Re
 {
     let ghost g0 = *g;
     let ghost rk0 = *rk;
-    proof { lemma_rep_keyed(g0, tot); }
+    proof { lemma_rep_keyed(g0, tot); lemma_rank_wf(g0, rk0); }
     let ghost (uom, stmt) = (r.uom@, r.stmt@);
     let ghost (sic, tl) = (r.sic as int, opt_bytes(r.tlabel));
     let ghost t2 = tot_plus(tot, *r);
@@ -523,7 +523,9 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, rk: &mut Index<Index<Cell>>, r: &Re
         next = Some(ac);
     }
     g.put(ok.share(), Arc::new(inner));
-    rank_swap(rk, &ok, &found, &next);
+    let prev_idx = match &found { Some(a) if indexed_exec(&**a) => Some(a.clone()), _ => None };
+    let next_idx = match &next { Some(a) if indexed_exec(&**a) => Some(a.clone()), _ => None };
+    rank_swap(rk, &ok, &prev_idx, &next_idx);
     proof {
         let ghost g1 = *g;
         assert(g1.wf());
@@ -592,6 +594,8 @@ pub fn apply_rec(g: &mut Index<Index<Cell>>, rk: &mut Index<Index<Cell>>, r: &Re
         let ghost g1 = *g;
         let ghost prev = arc_cell(&found);
         let ghost nxt = arc_cell(&next);
+        assert(arc_cell(&prev_idx) == indexed_opt(prev)) by { match &found { Some(a) => {}, None => {} } }
+        assert(arc_cell(&next_idx) == indexed_opt(nxt)) by { match &next { Some(a) => {}, None => {} } }
         assert(prev == cell_at(g0, uom, stmt, sic, tl)) by {
             match found { Some(a) => {}, None => {} }
         }

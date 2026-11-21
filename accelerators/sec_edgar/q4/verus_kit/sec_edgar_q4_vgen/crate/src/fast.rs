@@ -97,6 +97,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
             cell_at(g, p.p4, p.p3, sc, tl)->0.safe
     }),
 {
+    reveal(rank_rep);
     broadcast use vstd::seq_lib::group_seq_properties;
     let es = ri.entries();
     lemma_class_entries(g, r, tot, p.p4, p.p3, ri);
@@ -129,7 +130,7 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
     }
     lemma_rep_keyed(g, tot);
     ri.map_model();
-    assert forall|sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some implies
+    assert forall|sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some && indexed(cell_at(g, p.p4, p.p3, sc, tl)->0) implies
         es.contains((rkey(cell_at(g, p.p4, p.p3, sc, tl)->0), cell_at(g, p.p4, p.p3, sc, tl)->0)) by {
         let c = cell_at(g, p.p4, p.p3, sc, tl)->0;
         assert(rank_at(r, p.p4, p.p3, rkey(c)) == Some(c));
@@ -138,17 +139,21 @@ pub proof fn lemma_top_cells(g: Index<Index<Cell>>, r: Index<Index<Cell>>, tot: 
     assert forall|sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some && qualifies(cell_at(g, p.p4, p.p3, sc, tl)->0, p) implies
         full_cells.contains(cell_at(g, p.p4, p.p3, sc, tl)->0) by {
         let c = cell_at(g, p.p4, p.p3, sc, tl)->0;
+        assert(indexed(c));
         let i = choose|i: int| 0 <= i < es.len() && es[i] == (rkey(c), c);
         assert(es[i].1 == c);
     }
     assert forall|sc: int, tl: Option<Seq<u8>>| p.p1 <= sc <= p.p2 && #[trigger] cell_at(g, p.p4, p.p3, sc, tl) is Some implies
         cell_at(g, p.p4, p.p3, sc, tl)->0.safe by {
         let c = cell_at(g, p.p4, p.p3, sc, tl)->0;
-        let i = choose|i: int| 0 <= i < es.len() && es[i] == (rkey(c), c);
-        assert(es[i].1 == c);
-        assert(cell_derived(c)) by { lemma_cell_derived(g, tot, p.p4, p.p3, c); }
-        assert(in_sics(c, p));
-        lemma_cell_rank_range(c);
+        if indexed(c) {
+            assert(es.contains((rkey(c), c)));
+            let i = choose|i: int| 0 <= i < es.len() && es[i] == (rkey(c), c);
+            assert(es[i].1 == c);
+            assert(cell_derived(c)) by { lemma_cell_derived(g, tot, p.p4, p.p3, c); }
+            assert(in_sics(c, p));
+            lemma_cell_rank_range(c);
+        }
     }
 }
 

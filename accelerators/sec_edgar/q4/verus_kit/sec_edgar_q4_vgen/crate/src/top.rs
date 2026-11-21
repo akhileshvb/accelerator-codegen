@@ -316,6 +316,7 @@ pub proof fn lemma_class_entries(g: Index<Index<Cell>>, r: Index<Index<Cell>>, t
         forall|i: int| 0 <= i < ri.entries().len() ==> cell_derived((#[trigger] ri.entries()[i]).1),
         groups_distinct(ri.entries()),
 {
+    reveal(rank_rep);
     let es = ri.entries();
     ri.map_model();
     assert(ri.wf());

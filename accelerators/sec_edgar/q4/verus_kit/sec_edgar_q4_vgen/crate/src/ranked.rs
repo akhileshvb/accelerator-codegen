@@ -63,20 +63,36 @@ pub proof fn lemma_cell_rank_range(c: Cell)
 {
 }
 
+/// The cells the ranked indexes hold: those that can be a row of the answer and those the engine cannot aggregate.
+pub open spec fn indexed(c: Cell) -> bool {
+    c.nciks >= 2 || !c.safe
+}
+
+pub open spec fn indexed_opt(o: Option<Cell>) -> Option<Cell> {
+    match o { Some(c) if indexed(c) => o, _ => None }
+}
+
+pub fn indexed_exec(c: &Cell) -> (r: bool)
+    ensures r == indexed(*c),
+{
+    c.nciks >= 2 || !c.safe
+}
+
 /// The ranked entry of a class, if any.
 pub open spec fn rank_at(r: Index<Index<Cell>>, uom: Seq<u8>, stmt: Seq<u8>, k: KeyView) -> Option<Cell> {
     match r.at(key2(uom, stmt)) { Some(ri) => ri.at(k), None => None }
 }
 
 /// The ranked indexes hold exactly the stored cells, each under its rank key.
+#[verifier::opaque]
 pub open spec fn rank_rep(g: Index<Index<Cell>>, r: Index<Index<Cell>>) -> bool {
     &&& r.wf()
     &&& forall|k: KeyView| #[trigger] r.at(k) is Some ==> r.at(k)->0.wf()
-    &&& forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, u, st, sc, tl) is Some ==>
+    &&& forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g, u, st, sc, tl) is Some && indexed(cell_at(g, u, st, sc, tl)->0) ==>
             rank_at(r, u, st, rkey(cell_at(g, u, st, sc, tl)->0)) == cell_at(g, u, st, sc, tl)
     &&& forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r, u, st, k) is Some ==> {
             let c = rank_at(r, u, st, k)->0;
-            k == rkey(c) && cell_at(g, u, st, c.sic as int, opt_bytes(c.tlabel)) == Some(c)
+            k == rkey(c) && cell_at(g, u, st, c.sic as int, opt_bytes(c.tlabel)) == Some(c) && indexed(c)
         }
 }
 
@@ -115,6 +131,14 @@ pub fn rank_key(c: &Cell) -> (k: Key)
     Key::composite(number, text)
 }
 
+
+/// The ranked indexes are well formed.
+pub proof fn lemma_rank_wf(g: Index<Index<Cell>>, r: Index<Index<Cell>>)
+    requires rank_rep(g, r),
+    ensures r.wf(), forall|k: KeyView| #[trigger] r.at(k) is Some ==> r.at(k)->0.wf(),
+{
+    reveal(rank_rep);
+}
 
 pub open spec fn arc_cell(a: &Option<Arc<Cell>>) -> Option<Cell> {
     match a { Some(x) => Some(**x), None => None }
@@ -181,31 +205,34 @@ pub proof fn lemma_rank_step(g0: Index<Index<Cell>>, g1: Index<Index<Cell>>, r0:
         rank_rep(g0, r0),
         cells_keyed(g0),
         prev == cell_at(g0, uom, stmt, sic, tl),
-        rank_swapped(r0, r1, key2(uom, stmt), prev, next),
+        rank_swapped(r0, r1, key2(uom, stmt), indexed_opt(prev), indexed_opt(next)),
         forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl2: Option<Seq<u8>>| #[trigger] cell_at(g1, u, st, sc, tl2) ==
             if u == uom && st == stmt && sc == sic && tl2 == tl { next } else { cell_at(g0, u, st, sc, tl2) },
         next is Some ==> next->0.sic as int == sic && opt_bytes(next->0.tlabel) == tl,
     ensures
         rank_rep(g1, r1),
 {
+    reveal(rank_rep);
     let ok = key2(uom, stmt);
-    assert forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl2: Option<Seq<u8>>| #[trigger] cell_at(g1, u, st, sc, tl2) is Some implies
+    let (pp, np) = (indexed_opt(prev), indexed_opt(next));
+    assert forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl2: Option<Seq<u8>>| #[trigger] cell_at(g1, u, st, sc, tl2) is Some && indexed(cell_at(g1, u, st, sc, tl2)->0) implies
         rank_at(r1, u, st, rkey(cell_at(g1, u, st, sc, tl2)->0)) == cell_at(g1, u, st, sc, tl2) by {
         let c = cell_at(g1, u, st, sc, tl2)->0;
         if key2(u, st) == ok {
             lemma_key2_inj(u, st, uom, stmt);
             if sc == sic && tl2 == tl {
                 assert(c == next->0);
+                assert(np == Some(c));
             } else {
                 assert(cell_at(g0, u, st, sc, tl2) == Some(c));
                 assert(c.sic as int == sc && opt_bytes(c.tlabel) == tl2);
                 let kk = rkey(c);
-                if next is Some && kk == rkey(next->0) {
-                    lemma_rkey_inj(c, next->0);
+                if np is Some && kk == rkey(np->0) {
+                    lemma_rkey_inj(c, np->0);
                 }
-                if prev is Some && kk == rkey(prev->0) {
-                    lemma_rkey_inj(c, prev->0);
-                    assert(prev->0.sic as int == sic && opt_bytes(prev->0.tlabel) == tl);
+                if pp is Some && kk == rkey(pp->0) {
+                    lemma_rkey_inj(c, pp->0);
+                    assert(pp->0.sic as int == sic && opt_bytes(pp->0.tlabel) == tl);
                 }
                 assert(rank_at(r0, u, st, kk) == Some(c));
             }
@@ -217,17 +244,18 @@ pub proof fn lemma_rank_step(g0: Index<Index<Cell>>, g1: Index<Index<Cell>>, r0:
     }
     assert forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r1, u, st, k) is Some implies {
         let c = rank_at(r1, u, st, k)->0;
-        k == rkey(c) && cell_at(g1, u, st, c.sic as int, opt_bytes(c.tlabel)) == Some(c)
+        k == rkey(c) && cell_at(g1, u, st, c.sic as int, opt_bytes(c.tlabel)) == Some(c) && indexed(c)
     } by {
         let c = rank_at(r1, u, st, k)->0;
         if key2(u, st) == ok {
             lemma_key2_inj(u, st, uom, stmt);
-            if next is Some && k == rkey(next->0) {
-                assert(c == next->0);
+            if np is Some && k == rkey(np->0) {
+                assert(c == np->0);
             } else {
                 assert(rank_at(r0, u, st, k) == Some(c));
                 if c.sic as int == sic && opt_bytes(c.tlabel) == tl {
                     assert(prev == Some(c));
+                    assert(pp == Some(c));
                 }
             }
         } else {
@@ -236,7 +264,6 @@ pub proof fn lemma_rank_step(g0: Index<Index<Cell>>, g1: Index<Index<Cell>>, r0:
         }
     }
 }
-
 
 /// Shared versions of the groups and their ranked indexes are represented as the originals are.
 pub proof fn lemma_rank_share(g: Index<Index<Cell>>, g2: Index<Index<Cell>>, r: Index<Index<Cell>>, r2: Index<Index<Cell>>)
@@ -248,6 +275,7 @@ pub proof fn lemma_rank_share(g: Index<Index<Cell>>, g2: Index<Index<Cell>>, r: 
     ensures
         rank_rep(g2, r2),
 {
+    reveal(rank_rep);
     assert forall|u: Seq<u8>, st: Seq<u8>, sc: int, tl: Option<Seq<u8>>| #[trigger] cell_at(g2, u, st, sc, tl) == cell_at(g, u, st, sc, tl) by {}
     assert forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r2, u, st, k) == rank_at(r, u, st, k) by {}
 }
@@ -262,6 +290,7 @@ pub proof fn lemma_rank_empty(g: Index<Index<Cell>>, r: Index<Index<Cell>>)
     ensures
         rank_rep(g, r),
 {
+    reveal(rank_rep);
     assert forall|u: Seq<u8>, st: Seq<u8>, k: KeyView| #[trigger] rank_at(r, u, st, k) is None by {}
 }
 
