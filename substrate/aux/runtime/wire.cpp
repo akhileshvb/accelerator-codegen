@@ -353,22 +353,44 @@ core::QueryArguments DecodeArguments(std::string_view &in) {
   return args;
 }
 
+RowsEncoder::RowsEncoder(std::string &out) : out_(out), count_at_(out.size()) { Put<uint64_t>(out_, 0); }
+
+void RowsEncoder::Add(const AuxRow &row) {
+  Put<uint64_t>(out_, row.values.size());
+  for (const auto &value : row.values) {
+    EncodeValue(value, out_);
+  }
+  ++count_;
+}
+
+void RowsEncoder::Finish() { std::memcpy(&out_[count_at_], &count_, sizeof(count_)); }
+
 void EncodeRows(const std::vector<AuxRow> &rows, std::string &out) {
-  Put<uint64_t>(out, rows.size());
+  RowsEncoder encoder(out);
   for (const auto &row : rows) {
-    Put<uint64_t>(out, row.values.size());
-    for (const auto &value : row.values) {
-      EncodeValue(value, out);
+    encoder.Add(row);
+  }
+  encoder.Finish();
+}
+
+void DecodeRowsEach(std::string_view &in, const std::function<void(const AuxRow &)> &each) {
+  Reader reader(in);
+  const uint64_t count = reader.GetCount(sizeof(uint64_t));
+  AuxRow row;
+  for (uint64_t i = 0; i < count; ++i) {
+    const uint64_t cells = reader.GetCount(2);
+    row.values.clear();
+    row.values.reserve(cells);
+    for (uint64_t c = 0; c < cells; ++c) {
+      row.values.push_back(DecodeValue(reader));
     }
+    each(row);
   }
 }
 
 std::vector<AuxRow> DecodeRows(std::string_view &in) {
-  Reader reader(in);
-  std::vector<AuxRow> rows(reader.GetCount(sizeof(uint64_t)));
-  for (auto &row : rows) {
-    row.values = DecodeValues(reader);
-  }
+  std::vector<AuxRow> rows;
+  DecodeRowsEach(in, [&](const AuxRow &row) { rows.push_back(row); });
   return rows;
 }
 
