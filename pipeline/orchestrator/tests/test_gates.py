@@ -1042,6 +1042,13 @@ def test_run_profile_defaults_to_the_subset_instance(config, monkeypatch):
     assert FakeBench.instances == [{"engine_instance": "i", "engine_state_dir": "/s", "dataset": "/d"}]
 
 
+def test_a_profile_of_unchanged_code_is_not_sampled_again(config, monkeypatch):
+    first = profile(config, monkeypatch, {"read": OK, "write": OK, "build": OK})
+    FakeProfiles.result = {"read": {"status": "error", "reason": "would fail if it ran"}}
+    assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6)) == first
+    assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6, scale="full"))["status"] == "fail"  # another scale: sampled
+
+
 def test_a_full_profile_runs_on_the_full_dataset_in_an_instance_of_its_own(config, monkeypatch):
     loaded = []
     monkeypatch.setattr(gates, "ensure_dataset_loaded", lambda workload, *a, **k: loaded.append(k["instance_env"]) or None)

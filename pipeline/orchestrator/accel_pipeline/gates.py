@@ -1365,6 +1365,7 @@ def _failure(data: dict[str, Any], timings: dict[str, float]) -> Failure:
 
 SANITIZERS = ("thread", "address")
 PROFILE_SECONDS = 8.0  # of each sampled loop in run_profile (read, write)
+PROFILE_CACHE_FILE = "run_profile.cache.json"  # the last profile: unchanged code is not sampled again
 SANITIZER_TIMEOUT_SEC = 3600  # the first instrumented build of a worker; later checks are incremental
 
 
@@ -1469,6 +1470,11 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
     profiler that cannot run, is a failure to fix or report; a server engine is not applicable."""
     checked = run_quick_check(pipeline_config, workload, query, differential=False)
     instance = saved_report(pipeline_config, workload, query).get("instance")
+    cache = _passed_stamp_path(pipeline_config, workload, query).with_name(PROFILE_CACHE_FILE)
+    key = _result_stamp(pipeline_config, workload, query, [f"run_profile:{scale}:{PROFILE_SECONDS}"], False)
+    cached = _read_profile_cache(cache, key)
+    if checked.status == "pass" and cached:
+        return cached
     if checked.status != "pass" or not instance:
         return render_quick_result(checked) if checked.status != "pass" else json.dumps(
             {"status": "fail", "summary": "no quick_check instance to profile in: run quick_check first"})
@@ -1488,8 +1494,20 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
         return json.dumps({"status": "fail", "failure": render_failure(failure)}, indent=2)
     from accel_pipeline.optimization import bench as perf_bench
 
-    return json.dumps({"status": "pass", "scale": scale,
-                       **{f"{path}_path": perf_bench.render_for_agent(p).splitlines() for path, p in profiles.items()}}, indent=2)
+    result = json.dumps({"status": "pass", "scale": scale,
+                         **{f"{path}_path": perf_bench.render_for_agent(p).splitlines() for path, p in profiles.items()}}, indent=2)
+    if key:
+        cache.write_text(json.dumps({"key": key, "result": result}), encoding="utf-8")
+    return result
+
+
+def _read_profile_cache(path: Path, key: str) -> str:
+    """The profile of this code, scale and sampling when the last run_profile took it ("" when it was another)."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return saved["result"] if key and saved.get("key") == key else ""
 
 
 def _full_instance(workload: dict[str, Any], quick_instance: dict[str, str]) -> dict[str, str]:
