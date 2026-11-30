@@ -412,6 +412,9 @@ def run_gate(
         gate_env["ACCEL_GATE_TIER"] = tier
     if subset:
         gate_env["ACCEL_SUBSET_DATASET_DIR"] = str(subset)
+    light_sweep = gate_name in SWEEP_GATES and change_kind == "implementation" and pipeline_config.quick_tier.implementation_bench_repeats > 0
+    if light_sweep:
+        gate_env["ACCEL_BENCH_REPEATS"] = str(pipeline_config.quick_tier.implementation_bench_repeats)
     gate_env.update(env or {})
 
     # Codex may never create the worker build dir. Once the engine has a host.sh, only its
@@ -488,7 +491,7 @@ def run_gate(
     unchanged = bool(stamp_before) and current_stamp(pipeline_config, workload, query, exclude=outputs) == stamp_before
     if status == "pass" and unchanged and out_dir is None:
         record_pass(pipeline_config, workload, query, gate_name, current_stamp(pipeline_config, workload, query),
-                    change_kind=change_kind, result=out_json)
+                    change_kind=ITERATION_TIER if light_sweep else change_kind, result=out_json)
     if gate_name in ("aux_bench_sweep", "aux_exit"):
 
         bench = data if gate_name == "aux_bench_sweep" else read_json(Path(data.get("phases", {}).get("bench", {}).get("result", "")))
@@ -1107,6 +1110,7 @@ TIMING_GATES = frozenset({
     "aux_bench_sweep", "aux_cost_model_calibrate", "aux_speedup_verification", "baseline", "fairness", "profile", "sf10",
 })
 ACCEPTANCE_TIER_GATES = frozenset({"aux_exit"})
+SWEEP_GATES = frozenset({"aux_exit", "aux_bench_sweep"})  # the gates that run the write-frequency sweep
 OUTPUT_GATES = frozenset({"aux_exit", "aux_cost_model_calibrate"})  # the gates that write the query's cost model
 CHECK_FILES = ("pipeline/gates/*", "eval/harness/*", "backends/*/tests/harness/*",
                "pipeline/orchestrator/accel_pipeline/quick.py", "pipeline/orchestrator/accel_pipeline/write_cost.py")  # what defines the checks
