@@ -268,6 +268,48 @@ def test_the_tests_are_written_while_the_analysis_runs(tmp_path: Path, monkeypat
     assert seen == []
 
 
+def _delta_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validations: list[bool]):
+    from types import SimpleNamespace
+
+    from accel_pipeline.verus import actions, stages
+
+    ctx = _ctx(tmp_path)
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    tests = Path(ctx.workspace) / "tests"
+    (tests / "txns").mkdir(parents=True)
+    (tests / "txns" / "001.sql").write_text("original")
+    state = stages.VerusState(tests_session="S1", done=["tests"])
+    run = stages.Run(ctx, state, {}, None, None, {}, False)
+    calls = []
+
+    def agent(stage, prompt, task, extra=None, resume="", **kw):
+        calls.append((stage, prompt, resume))
+        (tests / "txns" / "001.sql").write_text("weakened")  # an agent must not edit what exists
+        (tests / "txns" / f"{100 + len(calls)}.sql").write_text("rescan case")
+        return SimpleNamespace(session_id="S1", final_text="")
+
+    monkeypatch.setattr(run, "agent", agent)
+    monkeypatch.setattr(run, "gate", lambda name, data: data)
+    outcomes = iter(validations)
+    monkeypatch.setattr(actions, "validate_tests", lambda c: {"ok": next(outcomes), "params": 3, "txns": 2})
+    return run, tests, calls, stages
+
+
+def test_the_design_targeted_tests_resume_the_tests_session_and_only_add(tmp_path, monkeypatch) -> None:
+    run, tests, calls, stages = _delta_run(tmp_path, monkeypatch, [True])
+    stages._tests_delta(run)
+    assert calls == [("verus_tests", "", "S1")]
+    assert (tests / "txns" / "001.sql").read_text() == "original" and (tests / "txns" / "101.sql").exists()
+    assert run.state.tests_hash
+
+
+def test_a_delta_that_never_validates_is_dropped(tmp_path, monkeypatch) -> None:
+    run, tests, calls, stages = _delta_run(tmp_path, monkeypatch, [False, False])
+    stages._tests_delta(run)
+    assert len(calls) == 2 and sorted(p.name for p in (tests / "txns").iterdir()) == ["001.sql"]
+    assert (tests / "txns" / "001.sql").read_text() == "original"
+
+
 def test_mcp_registration_serves_every_tool_with_its_own_parameters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every tool is registered under its name with its body's parameters (without the run context); a failing
     call answers the agent with JSON, not an exception."""

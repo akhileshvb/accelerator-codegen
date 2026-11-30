@@ -86,6 +86,7 @@ class VerusState:
     stage: str = "preflight"
     frozen: dict[str, str] = field(default_factory=dict)
     tests_hash: str = ""
+    tests_session: str = ""  # the tests agent's codex session (the design-targeted delta resumes it)
     kernel_session: str = ""  # the kernel agent's codex session (gate failures go back to it)
     kernel_restarts: int = 0  # fresh, simpler kernels after a design proved too hard to prove
     done: list[str] = field(default_factory=list)  # stages already run inside an earlier parallel group
@@ -134,6 +135,7 @@ class Run:
     model_overrides: dict[str, str]
     dry_run: bool
     tests_settled: threading.Event = field(default_factory=threading.Event)  # the tests stage finished or failed
+    tests_delta_settled: threading.Event = field(default_factory=threading.Event)  # the design-targeted tests were added, or not
 
     def agent(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None = None,
               timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False):
@@ -598,7 +600,7 @@ def freeze(r: Run) -> None:
         run.mark_done("glue")
 
     # independent after freeze B: they read the frozen inputs / header, write different dirs
-    jobs = {"obligations_audit": audit, "tests": _tests_and_mark, "glue": glue_job}
+    jobs = {"obligations_audit": audit, "tests": _tests_and_mark, "tests_delta": _tests_delta_and_mark, "glue": glue_job}
     # on resume, skip what an earlier attempt of this group already finished
     todo = {name: fn for name, fn in jobs.items() if name not in r.state.done}
     for name in jobs.keys() - todo.keys():
@@ -615,6 +617,61 @@ def _obligations_audit(r: Run) -> str:
         return ""
     audit = agent_json(r.ctx.ws / "analysis" / "obligations_audit.json", res)
     return "" if audit.get("verdict") == "ok" else json.dumps(audit.get("issues") or audit)[:3000]
+
+
+DELTA_TASK = """The design is now fixed: `inputs/q.inputs` declares its scans, rescans and deltas. Read it and add only
+the tests aimed at it: a write that makes each declared rescan run (on the keys it is keyed by, including keys that
+enter and leave), and the edge cases of each declared delta (the rows and columns it drops or keeps, duplicates,
+key changes). Existing files stay as they are (the tests only grow); new files go after the existing ones and follow
+the same rules. Check them with `verus_validate_tests`, then stop."""
+
+
+def _tests_delta_and_mark(r: Run) -> None:
+    try:
+        if "tests" not in r.state.done:  # the tests are being written in this same group (a resume)
+            r.tests_settled.wait()
+        if "tests" not in r.state.done:
+            return
+        _tests_delta(r)
+        r.mark_done("tests_delta")
+    finally:
+        r.tests_delta_settled.set()
+
+
+def _tests_delta(r: Run) -> None:
+    """After freeze B: the tests agent (its own session, so its context of the query is kept) adds the cases that
+    target the declared inputs; the same validation gate runs. Tests only grow; a delta that does not validate
+    after one repair round is dropped, leaving the validated tests."""
+    ctx = r.ctx
+    tests_dir = ctx.ws / "tests"
+    old = {p.relative_to(tests_dir): p.read_bytes() for p in tests_dir.rglob("*") if p.is_file()} if not r.dry_run else {}
+    sid, feedback = r.state.tests_session, ""
+    r.note("design-targeted tests: adding")
+    for attempt in range(2):
+        if sid:
+            res = r.agent("verus_tests", "", feedback and REVISE_MESSAGE.format(feedback=feedback) or DELTA_TASK, resume=sid)
+        else:
+            res = r.agent("verus_tests", "03e_tests_delta.md", DELTA_TASK)
+        sid = res.session_id or sid
+        if r.dry_run:
+            return
+        for p in [p for p in tests_dir.rglob("*") if p.is_file()]:  # tests only grow
+            rel = p.relative_to(tests_dir)
+            if rel in old and p.read_bytes() != old[rel]:
+                p.write_bytes(old[rel])
+        v = r.gate("validate_tests", actions.validate_tests(ctx))
+        if v["ok"]:
+            r.state.tests_hash = actions.tree_hash(tests_dir)
+            r.save()
+            added = len([p for p in tests_dir.rglob("*") if p.is_file()]) - len(old)
+            r.note(f"design-targeted tests added: {added} file(s); {v.get('params')} parameter tuples, {v.get('txns')} transactions")
+            return
+        feedback = "verus_validate_tests failed:\n" + _brief(v, 4000)
+    for p in [p for p in tests_dir.rglob("*") if p.is_file() and p.relative_to(tests_dir) not in old]:
+        p.unlink()  # the delta never validated: back to the validated tests
+    for rel, data in old.items():
+        (tests_dir / rel).write_bytes(data)
+    r.note("design-targeted tests dropped: they did not validate; the tests stay as validated before")
 
 
 def tests(r: Run) -> None:
@@ -634,6 +691,7 @@ def _tests(r: Run) -> None:
         v = r.gate("validate_tests", actions.validate_tests(ctx))
         if v["ok"]:
             r.state.tests_hash = actions.tree_hash(ctx.ws / "tests")
+            r.state.tests_session = sid
             r.save()
             r.note(f"tests frozen: {v.get('params')} parameter tuples, {v.get('txns')} transactions")
             return
@@ -673,6 +731,8 @@ def _write_glue(r: Run, task: str) -> tuple[bool, str]:
             continue
         if "tests" not in r.state.done:  # the contract check replays the frozen tests' transactions
             r.tests_settled.wait()
+        if "tests_delta" not in r.state.done:
+            r.tests_delta_settled.wait()
         c = r.gate("glue_contract", actions.glue_contract(ctx))
         if not c["ok"]:
             feedback = "The glue contract check failed (what the glue delivered vs the declared SQL):\n" + _brief(c, 6000)
