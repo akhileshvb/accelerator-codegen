@@ -43,6 +43,16 @@ int main(int argc, char **argv) {
       auto text = h::ReadFile(txn);
       if (!h::IsRollbackTransaction(text)) writes.push_back("BEGIN;\n" + text + "\nCOMMIT;");
     }
+    if (writes.empty()) {  // no suite transactions (a registration without probes): one value of one table, written back
+      h::Connection probe(h::InstanceDatabase());
+      const auto cell = probe.Exec(
+          "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' "
+          "ORDER BY (SELECT reltuples FROM pg_class WHERE relname = table_name) DESC, ordinal_position LIMIT 1");
+      h::Require(!cell.empty(), "no table to write to");
+      const auto &table = cell[0][0], &column = cell[0][1];
+      writes.push_back("UPDATE " + table + " SET " + column + " = " + column + " WHERE ctid = (SELECT ctid FROM " + table +
+                       " LIMIT 1)");
+    }
     std::cout << "suite,write_frequency_pct,workload_speedup,cold_start_workload_speedup,query_only_speedup,"
                  "blended_query_speedup,cold_start_accel_workload_us,setup_full_build_ms,accel_hit_rate,writes_executed,"
                  "duckdb_workload_us,accel_workload_us,num_queries,accel_fallback_reads,state_builds,"
