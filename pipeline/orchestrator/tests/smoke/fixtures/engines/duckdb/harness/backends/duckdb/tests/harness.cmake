@@ -1,4 +1,4 @@
-file(GLOB _duckdb_workload_queries CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/q*.sql")
+file(GLOB _duckdb_workload_queries CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/workload.yaml")
 set(_duckdb_benchmarks "")
 foreach(_query_file IN LISTS _duckdb_workload_queries)
     get_filename_component(_workload_dir "${_query_file}" DIRECTORY)
