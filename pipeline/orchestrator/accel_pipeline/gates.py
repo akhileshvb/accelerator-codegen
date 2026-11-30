@@ -1723,7 +1723,8 @@ class Bench:
             with tempfile.TemporaryDirectory(prefix="accel-bench-") as work:
                 out[path] = perf_bench.profile_hit_path(
                     self.command(pct), self.env(work, 1, pct), cwd=self.cfg.repo_root, runner=self.host.perf_runner(), hit_us=op_us,
-                    run_us=_run_us(row), loop_seconds=seconds, diagnostics=row if pct == 0 else None)
+                    run_us=_run_us(row), loop_seconds=seconds, run_budget_sec=self.cfg.quick_tier.profile_run_budget_sec,
+                    diagnostics=row if pct == 0 else None)
         with tempfile.TemporaryDirectory(prefix="accel-bench-") as work:
             out["build"] = perf_bench.profile_build(self.command(), self.env(work, 1), cwd=self.cfg.repo_root,
                                                     runner=self.host.perf_runner())

@@ -203,14 +203,15 @@ def vectorization_of(annotate_text: str) -> dict[str, Any]:
     }
 
 
-def window_query_count(hit_us: float | None, loop_seconds: float = TARGET_LOOP_SEC, run_us: float | None = None) -> int:
+def window_query_count(hit_us: float | None, loop_seconds: float = TARGET_LOOP_SEC, run_us: float | None = None,
+                       run_budget_sec: float = RUN_BUDGET_SEC) -> int:
     """Measured queries in the profile window: about `loop_seconds` of the hit loop, and no more than the whole run
-    (`run_us` a query: the bench also runs the engine's reference for every one) finishes in RUN_BUDGET_SEC."""
+    (`run_us` a query: the bench also runs the engine's reference for every one) finishes in `run_budget_sec`."""
     if not hit_us or hit_us <= 0:
         return 2 * MIN_QUERIES
     queries = loop_seconds * 1e6 / hit_us
     if run_us and run_us > 0:
-        queries = min(queries, RUN_BUDGET_SEC * 1e6 / run_us)
+        queries = min(queries, run_budget_sec * 1e6 / run_us)
     return max(MIN_QUERIES, min(MAX_QUERIES, int(queries)))
 
 
@@ -261,6 +262,7 @@ def profile_hit_path(
     estimate: dict[str, Any] | None = None,
     runner: Runner = subprocess.run,
     loop_seconds: float = TARGET_LOOP_SEC,
+    run_budget_sec: float = RUN_BUDGET_SEC,
     record: bool = True,
 ) -> dict[str, Any]:
     """Profile `bench_cmd` (the aux bench at one write-frequency point); `env` carries its parameters. The window
@@ -269,7 +271,7 @@ def profile_hit_path(
     perf = perf_binary()
     if perf is None:
         return failed("perf is not installed on this host")
-    queries = window_query_count(hit_us, loop_seconds, run_us)
+    queries = window_query_count(hit_us, loop_seconds, run_us, run_budget_sec)
     events = ",".join(STAT_EVENTS)
     with tempfile.TemporaryDirectory(prefix="accel-perf-") as tmp:
         tmpdir = Path(tmp)

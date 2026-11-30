@@ -195,6 +195,7 @@ class QuickTierConfig:
     gate_jobs: int = 0  # concurrent gates in a parallel group; 0 = one per gate
     build_budget_sec: float = 15.0  # quick_check fails when the state build, projected to the full dataset, takes longer
     write_cost_budget_share: float = 0.5  # of one gate differential run's timeout (ACCEL_GATE_RUN_TIMEOUT): the projected writes and builds may use this much
+    profile_run_budget_sec: float = 25.0  # run_profile: the longest a sampled bench run is sized to take (reference queries included); was 100
     admission_gates: tuple[str, ...] = ("aux_exit", "aux_correctness", "aux_bench_sweep", "aux_tsan")  # request_gate refuses these until quick_check passed on the current code
 
 
