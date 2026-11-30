@@ -69,8 +69,8 @@ cmd_up() {
       -c shared_buffers="${ACCEL_PG_SHARED_BUFFERS:-256MB}" \
       -c work_mem=64MB -c maintenance_work_mem=256MB -c max_wal_size=2GB -c autovacuum=off \
       ${ACCEL_PG_EXTRA_ARGS:-} >/dev/null
-    printf 'PGHOST=127.0.0.1\nPGPORT=%s\nPGUSER=postgres\nPGPASSWORD=%s\nACCEL_PG_DB=%s\nACCEL_PG_CONTAINER=%s\n' \
-      "${port}" "${PASSWORD}" "${DB}" "${NAME}" >"${ENV_FILE}"
+    printf 'PGHOST=127.0.0.1\nPGPORT=%s\nPGUSER=postgres\nPGPASSWORD=%s\nACCEL_PG_DB=%s\nACCEL_PG_CONTAINER=%s\nACCEL_ENGINE_INSTANCE=%s\n' \
+      "${port}" "${PASSWORD}" "${DB}" "${NAME}" "${ACCEL_ENGINE_INSTANCE}" >"${ENV_FILE}"
   fi
   local _
   for _ in $(seq 1 90); do
