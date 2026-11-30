@@ -18,7 +18,8 @@ Stamps: run_gate records the code stamp (layout.code_stamp) of every passing gat
 caller skips a gate. A pass also carries the check version (check_version): the digest of the files that define
 the checks (gate scripts, harness), which the code stamp leaves out. Timing gates (TIMING_GATES) measure acceptance
 numbers: they are reused only from a run of the same stage's acceptance tier, never from another stage and never
-from the iteration tier. The exit run is reused by any stage's acceptance tier, as the code is unchanged.
+from the iteration tier. The exit run of the acceptance tier is reused by any stage, the iteration tier's included,
+as the code is unchanged; the iteration tier's own pass is reused only by the iteration tier.
 
 The quick check is the seconds-level inner loop: incremental build, the query's tests, a subset differential.
 run_quick_check runs the quick_check gate on the test databases (data.ensure_cut_datasets) and turns its result
@@ -1140,7 +1141,17 @@ def record_pass(pipeline_config: PipelineConfig, workload: dict[str, Any], query
              "result": str(result or "")}
     with path.with_suffix(".lock").open("a") as lock:  # parallel gates record concurrently
         fcntl.flock(lock, fcntl.LOCK_EX)
-        path.write_text(json.dumps({**_read(path), gate: entry}, indent=2), encoding="utf-8")
+        recorded = _read(path)
+        if _covers(recorded.get(gate) or {}, gate, entry, change_kind):
+            return
+        path.write_text(json.dumps({**recorded, gate: entry}, indent=2), encoding="utf-8")
+
+
+def _covers(held: dict[str, str], gate: str, new: dict[str, str], change_kind: str) -> bool:
+    """A pass of an acceptance-tier gate on the same code and checks already stands for the iteration tier's, which
+    checks less: recording the lighter pass would void it."""
+    return (gate in ACCEPTANCE_TIER_GATES and change_kind == ITERATION_TIER and held.get("change_kind") != ITERATION_TIER
+            and held.get("stamp") == new["stamp"] and held.get("check_version") == new["check_version"])
 
 
 def passed_at_current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, gate: str,
@@ -1154,7 +1165,7 @@ def passed_at_current_stamp(pipeline_config: PipelineConfig, workload: dict[str,
     if entry.get("check_version") != check_version(pipeline_config.repo_root):
         return False
     if gate in ACCEPTANCE_TIER_GATES:
-        return ITERATION_TIER not in (change_kind, entry.get("change_kind"))
+        return entry.get("change_kind") != ITERATION_TIER or change_kind == ITERATION_TIER
     if gate in TIMING_GATES:
         return bool(change_kind) and change_kind != ITERATION_TIER and entry.get("change_kind") == change_kind
     return True

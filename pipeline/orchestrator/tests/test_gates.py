@@ -331,11 +331,18 @@ def test_a_background_pass_under_older_checks_is_not_reused(stamp_config):
     assert reusable_background_result(stamp_config, STAMP_WORKLOAD, 5, "aux_unit") is None
 
 
-def test_the_exit_run_is_reused_across_acceptance_stages_but_not_the_iteration_tier(stamp_config):
-    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", current_stamp(stamp_config, STAMP_WORKLOAD, 5), change_kind="implementation")
+def test_the_acceptance_exit_run_is_reused_by_every_tier_and_the_iteration_tiers_only_by_itself(stamp_config):
+    stamp = current_stamp(stamp_config, STAMP_WORKLOAD, 5)
+    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", stamp, change_kind="implementation")
     assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
-    assert not passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
+    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", stamp, change_kind="optimization")  # lighter: does not void it
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
+
+
+def test_an_iteration_tier_exit_run_does_not_stand_for_the_acceptance_tier(stamp_config):
     record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", current_stamp(stamp_config, STAMP_WORKLOAD, 5), change_kind="optimization")
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
     assert not passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
 
 
