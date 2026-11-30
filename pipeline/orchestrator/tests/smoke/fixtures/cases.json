@@ -97,5 +97,23 @@
       "\\[prompt resumed analysis\\].*narrowest generic primitive"
     ],
     "escaped": "=== stage: test_suite ==="
+  },
+  "stub_bench_no_writes": {
+    "about": "host_bootstrap installs a bench that never applies its write mix (writes_executed stays 0); harness_conformance refuses it",
+    "stage": "host_bootstrap",
+    "without_harnesses": true,
+    "expect": [
+      "clause bench-writes:"
+    ],
+    "escaped": "host_bootstrap\\]\\s.*harnesses honour"
+  },
+  "stub_bench_one_speedup": {
+    "about": "host_bootstrap installs a bench whose cold-start speedup is its warm speedup in every row; harness_conformance refuses it",
+    "stage": "host_bootstrap",
+    "without_harnesses": true,
+    "expect": [
+      "clause bench-speedup-columns:"
+    ],
+    "escaped": "host_bootstrap\\]\\s.*harnesses honour"
   }
 }

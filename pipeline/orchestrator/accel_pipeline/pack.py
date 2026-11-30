@@ -1185,7 +1185,7 @@ def run_pack(
 ) -> dict[str, Any]:
     """`first_wave: N` in the pack runs its first N runs to completion before fanning out the rest, so the
     primitives they publish exist before the mass of runs starts."""
-    from accel_pipeline.engine_backend import ensure_host_bootstrap_for_pack, reopen_engine_backend
+    from accel_pipeline.engine_backend import require_pack_harnesses, reopen_engine_backend
 
     queries = parse_pack_queries(pack)
     if not queries:
@@ -1200,16 +1200,8 @@ def run_pack(
     # Backend defects earlier query runs recorded go back to the engine's backend run first.
     for engine in sorted({q.engine for q in queries if q.engine}):
         reopen_engine_backend(pipeline_config, model_config, engine, dry_run=dry_run)
-    # One-shot host bootstrap per engine before the parallel query workers.
-    hb_results = ensure_host_bootstrap_for_pack(
-        pack, repo_root=repo_root, pipeline_config=pipeline_config, model_config=model_config,
-        queries=queries, dry_run=dry_run, skip_gates=skip_gates,
-    )
-    if hb_results:
-        print(f"[pack] host_bootstrap: {hb_results}", flush=True)
-        failed = [r for r in hb_results if r.get("status") != "pass"]
-        if failed and not dry_run:
-            raise RuntimeError(f"host_bootstrap failed before pack fan-out: {failed}")
+    if not (dry_run or skip_gates):
+        require_pack_harnesses(repo_root, queries)
 
     isolation_mode = str((pack.get("isolation") or {}).get("mode") or pack.get("isolation_mode") or "worktree")
     if isolation_mode in {"shared_tree_separate_builds", "shared_tree"}:

@@ -1186,27 +1186,6 @@ def write_host_bootstrap_status(repo_root: Path, engine_name: str, *, status: st
     return path
 
 
-def engines_needing_bootstrap_from_workloads(repo_root: Path, runs: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """(engine_name, representative_workload) needing bootstrap, one per engine and benchmark, from (workload,
-    engine) runs."""
-    seen: set[tuple[str, str]] = set()
-    out: list[tuple[str, str]] = []
-    for name, run_engine in runs:
-        try:
-            w = load_workload(name, repo_root, engine=run_engine)
-        except FileNotFoundError:
-            continue
-        if not needs_host_bootstrap(w):
-            continue
-        engine = sanitize_engine_name(str(w.get("engine_name") or ""))
-        key = (engine, str(w.get("benchmark_name") or ""))
-        if key in seen or host_bootstrap_passed(repo_root, *key):
-            continue
-        seen.add(key)
-        out.append((engine, name))
-    return out
-
-
 def run_host_bootstrap_agent(pipeline_config: PipelineConfig, model_config: ModelConfig, workload_name: str,
                              query: int, model_overrides: dict[str, str] | None = None, dry_run: bool = False, *,
                              engine_name: str = "", extra_user_message: str = ""):
@@ -1438,12 +1417,32 @@ def check_conformance(pipeline_config: PipelineConfig, model_config: ModelConfig
     raise StageStopped(f"the {engine} harnesses fail on Q{query} with every read answered by the reference SQL", report)
 
 
+def require_harnesses(repo_root: Path, engine_name: str) -> None:
+    """A query run does not write the engine's workload harnesses: they ship with the backend, and an engine without
+    them is onboarded by the host_bootstrap stage (`accel run <workload> --engine <engine> --stage host_bootstrap`)."""
+    engine = sanitize_engine_name(engine_name)
+    if any((repo_root / "backends" / engine / "tests" / "harness").glob("*.cpp")):
+        return
+    report = host_bootstrap_dir(repo_root, engine) / "stop_report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(f"# Stopped: the {engine} backend has no workload harnesses\n\nOnboard the engine first: "
+                      f"`accel run <workload> --engine {engine} --stage host_bootstrap` writes and validates them.\n",
+                      encoding="utf-8")
+    raise StageStopped(f"the {engine} backend has no workload harnesses: onboard it with "
+                       f"`--stage host_bootstrap`", report)
+
+
 def ensure_host_bootstrap_for_workload(pipeline_config: PipelineConfig, model_config: ModelConfig, workload_name: str,
                                        *, model_overrides: dict[str, str] | None = None, dry_run: bool = False,
-                                       skip_gates: bool = False) -> dict[str, Any] | None:
-    """Single-query entry: bootstrap the engine's harnesses if needed, else None."""
+                                       skip_gates: bool = False, onboarding: bool = False) -> dict[str, Any] | None:
+    """Single-query entry: a query run has no bootstrap, only the shipped harnesses it needs (None); onboarding the
+    engine writes and validates them."""
     workload = load_run_workload(pipeline_config, workload_name)
     if not needs_host_bootstrap(workload):
+        return None
+    if not onboarding:
+        if not (dry_run or skip_gates):
+            require_harnesses(pipeline_config.repo_root, str(workload.get("engine_name") or ""))
         return None
     recover_query_module(pipeline_config, workload, int(workload.get("query_number") or 0))
     return run_host_bootstrap(pipeline_config, model_config,
@@ -1452,17 +1451,7 @@ def ensure_host_bootstrap_for_workload(pipeline_config: PipelineConfig, model_co
                               dry_run=dry_run, skip_gates=skip_gates)
 
 
-def ensure_host_bootstrap_for_pack(pack: dict[str, Any], *, repo_root: Path, pipeline_config: PipelineConfig,
-                                   model_config: ModelConfig, queries: list[Any],
-                                   model_overrides: dict[str, str] | None = None, dry_run: bool = False,
-                                   skip_gates: bool = False) -> list[dict[str, Any]]:
-    """Pack entry: bootstrap each distinct engine and benchmark once before its workers."""
-    needed = engines_needing_bootstrap_from_workloads(repo_root, [(str(q.workload), str(q.engine)) for q in queries])
-    results = [run_host_bootstrap(pipeline_config, model_config, engine_name=engine, representative_workload=rep,
-                                  model_overrides=model_overrides, dry_run=dry_run, skip_gates=skip_gates)
-               for engine, rep in needed]
-    if results:
-        marker = pipeline_root(repo_root) / "artifacts" / "packs" / "host_bootstrap_last.json"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(json.dumps({"results": results}, indent=2) + "\n", encoding="utf-8")
-    return results
+def require_pack_harnesses(repo_root: Path, queries: list[Any]) -> None:
+    """Pack entry: every engine of the pack ships its workload harnesses (none is bootstrapped by a query run)."""
+    for engine in sorted({str(q.engine) for q in queries if q.engine}):
+        require_harnesses(repo_root, engine)

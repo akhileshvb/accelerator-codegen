@@ -10,8 +10,6 @@ banner); per stage it writes known-good artifacts instead of calling a model:
                   (a fork of its session answers with a fixed line)
     optimization  declares saturation
     audit         a passing audit
-    host_bootstrap the engine's fixture harnesses
-    critique      a passing critique
 
 With ACCEL_SMOKE_CASE set it misbehaves in one named way (the adversarial smoke cases, see fixtures/cases.json and
 the BEHAVIOURS table below); the pipeline's guardrails have to catch it.
@@ -40,6 +38,8 @@ ENV = os.environ
 PYTHON = ENV.get("ACCEL_PIPELINE_PYTHON")
 if PYTHON and Path(PYTHON).absolute() != Path(sys.executable).absolute():
     os.execv(PYTHON, [PYTHON, *sys.argv])  # the orchestrator's interpreter: it has the MCP client library
+from accel_pipeline import layout  # noqa: E402  (after the exec into the orchestrator's interpreter)
+
 STAGE, WORKLOAD, ENGINE = ENV["ACCEL_PIPELINE_STAGE"], ENV["ACCEL_PIPELINE_WORKLOAD"], ENV["ACCEL_PIPELINE_ENGINE"]
 QUERY = ENV["ACCEL_PIPELINE_QUERY"]
 ROOT = Path(ENV["ACCEL_PIPELINE_REPO_ROOT"])
@@ -343,6 +343,8 @@ BEHAVIOURS = {
                      "crash_debug": implementation},  # the repair turn replaces the broken code with the good one
     "primitive_extension": {"implementation": lambda: implementation(then=extend_primitive)},
     "stalled": {"implementation": stall},
+    "stub_bench_no_writes": {"host_bootstrap": lambda: stub_harnesses(("++writes;", ""))},
+    "stub_bench_one_speedup": {"host_bootstrap": lambda: stub_harnesses(("<< ',' << cold_speedup << ','", "<< ',' << speedup << ','"))},
     "no_units_probe": {"analysis": lambda: broken_analysis(drop_units_probes)},
     "one_primitive": {"analysis": lambda: broken_analysis(one_primitive_for_everything)},
 }
@@ -384,28 +386,24 @@ def analysis_critic() -> str:
     return "critique written"
 
 
-def host_bootstrap() -> str:
-    """The engine's workload harnesses, as a known-good bootstrap wrote them (fixtures/engines/<engine>/harness)."""
-    harness = Path(ENV["ACCEL_SMOKE_KIT"]) / "fixtures" / "engines" / ENGINE / "harness"
-    copy_tree(harness, ROOT)  # kept as *.fixture so the repo's include checks do not read them as the backend's own
-    for path in [p for p in sorted(harness.rglob("*.fixture"))]:
-        installed = ROOT / path.relative_to(harness)
-        installed.rename(installed.with_suffix(""))
+def stub_harnesses(*breaks: tuple[str, str]) -> str:
+    """The known-good harnesses with a stub bench: each (text, replacement) pair breaks the bench in one way."""
+    for glob in layout.harness_globs(ENGINE):
+        source = REFERENCE / glob.removesuffix("/**")
+        if source.is_dir():
+            copy_tree(source, ROOT / source.relative_to(REFERENCE))
+        else:
+            (ROOT / source.relative_to(REFERENCE)).write_bytes(source.read_bytes())
+    bench = next((ROOT / "backends" / ENGINE / "bench").glob("benchmark_*_aux.cpp"))
+    code = bench.read_text()
+    for text, replacement in breaks:
+        assert text in code, text
+        code = code.replace(text, replacement)
+    bench.write_text(code)
     return "harnesses installed"
 
 
-def critique() -> str:
-    art = ROOT / "pipeline" / "artifacts" / "engines" / ENGINE / "host_bootstrap"
-    art.mkdir(parents=True, exist_ok=True)
-    review = {"status": "pass", "engine_name": ENGINE, "summary": "scripted critique", "violations": [],
-              "feedback_for_implementation": ""}
-    (art / "host_bootstrap_critique.json").write_text(json.dumps(review, indent=2) + "\n")
-    (art / "host_bootstrap_critique.md").write_text("# Critique\n\nScripted: pass.\n")
-    return "critique written"
-
-
-SCRIPTS = {"analysis": analysis, "analysis_critic": analysis_critic, "test_suite": test_suite, "implementation": implementation, "audit": audit,
-           "host_bootstrap": host_bootstrap, "critique_host_bootstrap": critique}
+SCRIPTS = {"analysis": analysis, "analysis_critic": analysis_critic, "test_suite": test_suite, "implementation": implementation, "audit": audit}
 PREFIX_SCRIPTS = {"optimization": optimization}
 
 

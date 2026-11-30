@@ -1,6 +1,7 @@
 {
   "base_sources": [
-    "backends/{engine}"
+    "backends/{engine}",
+    ":(exclude)backends/{engine}/reference"
   ],
   "inputs": [
     "ACCEL_DUCKDB_ROOT"

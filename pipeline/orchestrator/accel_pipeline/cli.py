@@ -382,7 +382,7 @@ def _run_main(argv: list[str] | None = None) -> int:
         print(f"stage {args.stage!r} belongs to --mode verus", file=sys.stderr)
         return 2
 
-    # One-shot query-host bootstrap (engines without a query-scoped harness) before per-query stages.
+    # A query run needs the engine's shipped harnesses (it refuses an engine without them); `--stage host_bootstrap` onboards one.
     if args.stage in {"all", "host_bootstrap"}:
         from accel_pipeline.engine_backend import ensure_host_bootstrap_for_workload, reopen_engine_backend
 
@@ -401,6 +401,7 @@ def _run_main(argv: list[str] | None = None) -> int:
             model_overrides=model_overrides,
             dry_run=args.dry_run,
             skip_gates=args.skip_gates,
+            onboarding=args.stage == "host_bootstrap",
         )
         if hb is not None:
             print(f"=== host_bootstrap: {hb} ===", file=sys.stderr)
