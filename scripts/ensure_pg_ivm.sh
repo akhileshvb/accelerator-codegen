@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="${ACCEL_PG_CONTAINER:-accel_pg_test}"
-DB="${1:-${TPCH_PG_DB:-accel_tpch_sf1}}"
+DB="${1:-${ACCEL_PG_DB:-accel_tpch_sf1}}"
 PORT="${PG_PORT:-${PGPORT:-5434}}"
 
 export PGPASSWORD="${PGPASSWORD:-postgres}"

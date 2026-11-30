@@ -115,7 +115,7 @@ engine_profile:
     reload_semantics: "GUC changes apply to a running background worker only if the worker re-reads them on SIGHUP; environment of the server process is read at process start."
 
   query_host:
-    dataset_env: PG_CONFIG
+    dataset_env: ACCEL_PG_DB
     work_db_suffix: ".postgres_work"
 
   oracle:

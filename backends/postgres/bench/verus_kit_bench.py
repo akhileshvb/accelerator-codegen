@@ -10,7 +10,7 @@ Prints one JSON line per (query, set) and a summary line per query (ms, median [
 apply: a batch = one submission's rows in every table keyed by adsh, copied under a fresh adsh in one transaction;
 times the transaction and the first kit read after it (which waits for the apply; probe_args '-' skips it), with the capture triggers
 disabled (plain) and enabled (accelerated).
-Connection: libpq PG* environment, database TPCH_PG_DB.
+Connection: libpq PG* environment, database ACCEL_PG_DB.
 """
 import json
 import os
@@ -26,7 +26,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")
 
 
 def connect():
-    conn = psycopg2.connect(dbname=os.environ["TPCH_PG_DB"], options=os.environ.get("PGOPTIONS", ""))
+    conn = psycopg2.connect(dbname=os.environ["ACCEL_PG_DB"], options=os.environ.get("PGOPTIONS", ""))
     conn.autocommit = True
     return conn
 

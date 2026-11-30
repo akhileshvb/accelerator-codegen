@@ -11,12 +11,12 @@
 #  - Small tables (region..part) already have PKs from the first run.
 #
 # Usage: bash scripts/postgres_tpch_indexes_parallel_sf3000.sh
-# Env:   TPCH_PG_DB (accel_tpch_sf3000), IDX_MWM (12GB), IDX_WORKERS (2)
+# Env:   ACCEL_PG_DB (accel_tpch_sf3000), IDX_MWM (12GB), IDX_WORKERS (2)
 #        LOG_DIR (eval/bench/tpch/results_pg_sf3000/index_build)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DB="${TPCH_PG_DB:-accel_tpch_sf3000}"
+DB="${ACCEL_PG_DB:-accel_tpch_sf3000}"
 MWM="${IDX_MWM:-12GB}"
 WORKERS="${IDX_WORKERS:-2}"
 LOG_DIR="${LOG_DIR:-${ROOT}/eval/bench/tpch/results_pg_sf3000/index_build}"

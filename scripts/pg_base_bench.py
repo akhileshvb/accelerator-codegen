@@ -453,7 +453,7 @@ def main():
                     help="sweep: only the --threads-list participant counts (no 1-participant PostgreSQL / accel_st runs)")
     ap.add_argument("--threads-list", default="4", help="participant counts for the parallel variants")
     ap.add_argument("--schema", default="public")
-    ap.add_argument("--db", default=os.environ.get("TPCH_PG_DB", "accel_tpch_test"))
+    ap.add_argument("--db", default=os.environ.get("ACCEL_PG_DB", "accel_tpch_test"))
     ap.add_argument("--instances", default=os.path.join(ROOT, "eval/bench/tpch/stateless_instances_sf1.jsonl"))
     ap.add_argument("--ref-cache", default=os.path.expanduser("~/.cache/accel_pg_refcache"))
     ap.add_argument("--ref-threads", type=int, default=8, help="participants used to compute uncached references")

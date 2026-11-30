@@ -4,7 +4,7 @@
 // Modes (ACCEL_PG_DIFF_MODE):
 //   read (default) — ordered SQL vs accelerator/aux match (hard fail)
 //   write_maint    — read match, then mutation + maintenance + re-match
-// Env: TPCH_PG_DB, ACCEL_PG_DIFF_KIND=base|aux, ACCEL_WORKLOAD_KIND
+// Env: ACCEL_PG_DB, ACCEL_PG_DIFF_KIND=base|aux, ACCEL_WORKLOAD_KIND
 
 #include <algorithm>
 #include <cstdlib>

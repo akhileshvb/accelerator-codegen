@@ -8,7 +8,7 @@
 // one backend). Runs on a copy of the TPC-H database, dropped at the end.
 //
 // Usage: calibrate_postgres_tpch_aux_cost_model --query N [out.json]  (a leading positional query is accepted)
-// Env: TPCH_PG_DB (template database, default accel_tpch_test)
+// Env: ACCEL_PG_DB (template database, default accel_tpch_test)
 #include <algorithm>
 #include <chrono>
 #include <iostream>

@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
       std::cerr << "postgres unavailable: " << tools.error << '\n';
       return 1;
     }
-    const char *db = std::getenv("TPCH_PG_DB");
+    const char *db = std::getenv("ACCEL_PG_DB");
     tools.database = (db && *db) ? db : "accel_tpch_test";
 
     const auto &entry = LookupPostgresQuery("tpch", query);

@@ -3,7 +3,7 @@
 // SQL. Builds: test_postgres_cross_accel
 //
 // Env: ACCEL_CROSS_ACCEL_TEST_QUERIES (comma list, default target+peer),
-//      TPCH_PG_DB, ACCEL_PG_DOCKER=1
+//      ACCEL_PG_DB, ACCEL_PG_DOCKER=1
 
 #include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
 

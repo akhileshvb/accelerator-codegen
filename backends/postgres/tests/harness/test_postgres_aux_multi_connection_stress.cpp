@@ -3,7 +3,7 @@
 //
 // Env: ACCEL_MULTI_CONN_TEST_QUERIES, ACCEL_MULTI_CONN_TARGET_READERS,
 //      ACCEL_MULTI_CONN_BACKGROUND_READERS, ACCEL_MULTI_CONN_STRESS_SEC,
-//      TPCH_PG_DB, ACCEL_PG_DOCKER=1
+//      ACCEL_PG_DB, ACCEL_PG_DOCKER=1
 
 #include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
 

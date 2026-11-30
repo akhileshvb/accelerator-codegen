@@ -10,7 +10,7 @@
 #   Mutation capture function present (backends/postgres/host/register.sql, installed by host.sh build).
 #
 # Usage:
-#   ACCEL_PG_ALLOW_SMALL_DB=1 TPCH_PG_DB=accel_tpch_sf1 \
+#   ACCEL_PG_ALLOW_SMALL_DB=1 ACCEL_PG_DB=accel_tpch_sf1 \
 #     bash scripts/run_tpch_pg_matview_vs_aux_write_mix_sweep.sh
 #   bash scripts/run_tpch_pg_matview_vs_aux_write_mix_sweep.sh smoke   # Q6
 #   WRITE_PCTS=0,10,50 QUERIES=1,6,14 bash scripts/run_tpch_pg_matview_vs_aux_write_mix_sweep.sh
@@ -21,7 +21,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE="${1:-full}"
-DB="${TPCH_PG_DB:-accel_tpch_sf20}"
+DB="${ACCEL_PG_DB:-accel_tpch_sf20}"
 OUT_DIR="${OUT_DIR:-${ROOT}/eval/bench/tpch/results_pg_sf20}"
 LOG="${LOG:-${OUT_DIR}/write_mix_sweep.log}"
 CSV="${CSV:-${OUT_DIR}/matview_vs_aux_write_mix.csv}"
@@ -36,7 +36,7 @@ export PGPASSWORD="${PGPASSWORD:-postgres}"
 export PGHOST="${PG_HOST:-127.0.0.1}"
 export PGPORT="${PG_PORT:-${PGPORT:-5434}}"
 export PGUSER="${PGUSER:-postgres}"
-export TPCH_PG_DB="${DB}"
+export ACCEL_PG_DB="${DB}"
 
 WARMUP="${ACCEL_PG_BENCH_WARMUP:-2}"
 SAMPLES="${ACCEL_PG_BENCH_SAMPLES:-5}"
@@ -67,7 +67,7 @@ if [[ "${ACCEL_PG_ALLOW_SMALL_DB:-0}" == "1" ]]; then
 fi
 if [[ "${LI_COUNT}" -lt "${MIN_LI}" ]]; then
   echo "ERROR: ${DB} looks too small (lineitem=${LI_COUNT}); expected >= ${MIN_LI}." >&2
-  echo "For SF1: ACCEL_PG_ALLOW_SMALL_DB=1 TPCH_PG_DB=accel_tpch_sf1 bash $0 ..." >&2
+  echo "For SF1: ACCEL_PG_ALLOW_SMALL_DB=1 ACCEL_PG_DB=accel_tpch_sf1 bash $0 ..." >&2
   exit 1
 fi
 
