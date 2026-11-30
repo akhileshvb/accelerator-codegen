@@ -6,8 +6,12 @@ from importlib import metadata
 
 __version__ = "0.1.0"
 
+try:
+    _requirements = metadata.requires("accel-pipeline") or []
+except metadata.PackageNotFoundError:  # run from a source tree that is not installed: nothing to check against
+    _requirements = []
 _missing = []
-for _requirement in metadata.requires("accel-pipeline") or []:
+for _requirement in _requirements:
     _name = re.split(r"[<>=!~;\[ ]", _requirement)[0]
     if "extra ==" not in _requirement:
         try:
