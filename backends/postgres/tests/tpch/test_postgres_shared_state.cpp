@@ -46,7 +46,7 @@
 
 #include <libpq-fe.h>
 
-#include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
+#include "backends/postgres/tests/tpch/postgres_tpch_harness.hpp"
 #include "eval/tests/tpch_fuzz_writes.hpp"
 
 namespace {
