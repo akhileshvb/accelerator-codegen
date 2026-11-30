@@ -762,9 +762,9 @@ def workload(probe: Probe) -> list[str]:
     if wl.get("workload_kind") == "aux_state" and not ((wl.get("aux_bench_sweep") or {}).get("suites") or wl.get("aux_bench_suites")):
         problems.append("the workload names no write suite: set aux_bench_sweep.suites in its workload config")
     if wl.get("dataset_key") and not wl.get("dataset_db"):
-        problems.append(f"dataset {wl['dataset_key']!r} has no `datasets:` entry in the pipeline config, or its environment variable is unset")
+        problems.append(f"dataset {wl['dataset_key']!r} has no `datasets:` entry in the pipeline config, or its environment variable is unset (scripts/bootstrap.sh prints the values to put in .env)")
     elif wl.get("dataset_db") and not Path(wl["dataset_db"]).exists():
-        problems.append(f"the source database {wl['dataset_db']} does not exist")
+        problems.append(f"the source database {wl['dataset_db']} does not exist (scripts/bootstrap.sh creates it)")
     return problems
 
 

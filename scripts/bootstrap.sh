@@ -56,8 +56,8 @@ command -v codex >/dev/null 2>&1 && echo "codex: ok" || echo "warning: codex CLI
 if [[ -x "${VERUS_BIN:-${ROOT}/tools/verus/verus-x86-linux/verus}" ]]; then echo "verus: ok"; else echo "note: no Verus toolchain (only --mode verus needs it): set VERUS_BIN"; fi
 
 step "orchestrator venv"
-if [[ ! -x "${VENV}/bin/accel" ]]; then
-  python3 -m venv "${VENV}"
+if ! "${VENV}/bin/accel" --help >/dev/null 2>&1; then  # absent, or broken by a system Python upgrade
+  python3 -m venv --clear "${VENV}"
   "${VENV}/bin/pip" install -q -e "${ROOT}/pipeline/orchestrator[dev]"
 fi
 echo "accel: ${VENV}/bin/accel"

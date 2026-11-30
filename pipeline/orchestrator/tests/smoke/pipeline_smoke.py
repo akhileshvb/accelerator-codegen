@@ -40,7 +40,8 @@ sys.path.insert(0, str(HERE))
 
 import smoke_report  # noqa: E402
 SOURCE_ROOT = HERE.parents[3]
-SMOKE_HOME = Path(os.environ.get("ACCEL_SMOKE_HOME", f"/flash1/{os.environ.get('USER', 'smoke')}/smoke"))
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "accel"
+SMOKE_HOME = Path(os.environ.get("ACCEL_SMOKE_HOME") or STATE_HOME / "smoke")
 KEEP_RUNS = 3  # a full run is ~7 GB; older runs are deleted when a new one starts
 STAGES = ("analysis", "test_suite", "implementation", "optimization", "audit")
 GIT = ["git", "-c", "user.name=smoke", "-c", "user.email=smoke@localhost"]
