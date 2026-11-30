@@ -45,12 +45,12 @@ case "${verb}" in
       [[ -z "${FAKE_BENCH_DECLINES:-}" ]] || rate=0.0  # no module behind the registration: nothing ever hits
       [[ -z "${ACCEL_MEASURE_CPUS:-}" || -n "${FAKE_BENCH_NO_PIN:-}" ]] || echo "[measure] measured run pinned to cores ${ACCEL_MEASURE_CPUS}" >&2
       [[ -z "${ACCEL_PROFILE_CONTROL:-}" || -n "${FAKE_BENCH_NO_PROFILE:-}" ]] || echo enable >"${ACCEL_PROFILE_CONTROL}"
-      echo "suite,write_frequency_pct,workload_speedup,query_only_speedup,num_queries,accel_fallback_reads,state_builds,engine_ref_query_median_us,${FAKE_BENCH_NO_HIT_MEDIAN:-accel_hit_median_us,}accel_hit_rate"
+      echo "suite,write_frequency_pct,workload_speedup,cold_start_workload_speedup,query_only_speedup,writes_executed,num_queries,accel_fallback_reads,state_builds,engine_ref_query_median_us,${FAKE_BENCH_NO_HIT_MEDIAN:-accel_hit_median_us,}accel_hit_rate"
       for pct in ${FAKE_BENCH_ONE_ROW:-${ACCEL_AUX_WRITE_FREQUENCIES//,/ }}; do
-        echo "mix,${pct},2.0,${FAKE_BENCH_SPEEDUP:-2.0},5,0,${FAKE_BENCH_BUILDS:-1},800,${FAKE_BENCH_NO_HIT_MEDIAN:-400,}${rate}"
+        echo "mix,${pct},3.0,${FAKE_BENCH_COLD:-1.5},${FAKE_BENCH_SPEEDUP:-2.0},$((${FAKE_BENCH_WRITES:-1} * pct / 10)),5,0,${FAKE_BENCH_BUILDS:-1},800,${FAKE_BENCH_NO_HIT_MEDIAN:-400,}${rate}"
       done
     else
-      echo "${FAKE_RUN_OUT:-ran $*}"
+      echo "${FAKE_RUN_OUT:-ran $*${FAKE_DIFF_CHECKS:- (3 checks)}}"
     fi
     if [[ "$1" == calibrat* ]]; then  # the cost model goes to the path it is given
       echo "{\"interference_delta_per_query_us\": ${FAKE_COST_DELTA:-3}, \"interference_rebuild_per_query_us\": 4}" > "${@: -1}"

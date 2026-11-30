@@ -22,7 +22,7 @@ def test_the_harnesses_run_side_by_side_then_the_bench_hitting_and_the_calibrato
     bench = "run benchmark_fake_tpch_aux --query 5 0"
     assert {"run test_fake_tpch_differential 5", "run test_fake_aux_multi_connection_stress 5",
             "run test_fake_cross_accel 5"} <= set(calls)
-    assert calls.count(bench) == 4  # the two read-only points, forced and then hitting
+    assert calls.count(bench) == 2  # the read-only point, forced and then hitting
     assert len([c for c in calls if c.startswith("run calibrate_fake_tpch_aux_cost_model --query 5 ")]) == 1
 
 
@@ -48,6 +48,9 @@ def test_a_declining_module_hits_nothing_so_there_is_no_hit_rate_to_compare(repo
     ({"FAKE_BENCH_CONSTANT": "1"}, "bench-hit-rate"),
     ({"FAKE_COST_DELTA": "null"}, "calibrate-cost-model"),
     ({"FAKE_BENCH_SPEEDUP": "2.5"}, "bench-speedup"),
+    ({"FAKE_BENCH_WRITES": "0"}, "bench-writes"),
+    ({"FAKE_BENCH_COLD": "3.0"}, "bench-speedup-columns"),
+    ({"FAKE_DIFF_CHECKS": " (0 checks)"}, "differential-checks"),
 ])
 def test_a_broken_clause_fails_naming_itself_and_the_harness_as_owner(repo, env, clause):
     proc, _, data = conformance(repo, **env)
