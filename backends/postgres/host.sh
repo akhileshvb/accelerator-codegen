@@ -150,7 +150,7 @@ cmd_sql() { # file | -
 }
 
 in_container() { # binary args...
-  local binary="$1" var
+  local binary="${1//${ACCEL_BUILD_DIR}//accel-build/accel}" var
   shift
   local args=() arg flags=()
   # The build directory is /accel-build/accel in the container.
