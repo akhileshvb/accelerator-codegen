@@ -47,7 +47,12 @@ int main(int argc, char **argv) {
                  "blended_query_speedup,cold_start_accel_workload_us,setup_full_build_ms,accel_hit_rate,writes_executed,"
                  "duckdb_workload_us,accel_workload_us,num_queries,accel_fallback_reads,state_builds,"
                  "engine_ref_query_median_us,accel_hit_median_us\n";
+    // The reference's timings do not depend on the write frequency (the writes go to the accelerated side's connection
+    // only): the first point measures them, the others reuse them.
+    std::vector<double> ref_samples;
+    double ref_workload_us = 0;
     for (const int frequency : Frequencies(fallback_pct, explicit_frequency)) {
+      const bool measure_reference = ref_samples.empty();
       h::DatabaseCopy copy;
       h::Connection accelerated(copy.Name()), reference(copy.Name()), writer(copy.Name());
       h::ApplySuiteSetup(writer, entry);
@@ -57,12 +62,14 @@ int main(int argc, char **argv) {
       const double build_ms = driver::ElapsedUs(build_start, driver::Clock::now()) / 1000.0;
       driver::PinToMeasuredCpus(1);
       for (int i = 0; i < warmup; ++i) {
-        reference.Exec(sql.first);
+        if (measure_reference) reference.Exec(sql.first);
         accelerated.Exec(sql.second);
       }
-      std::vector<double> ref_samples, accel_samples;
+      std::vector<double> accel_samples;
       for (int i = 0; i < count; ++i) {  // interleaved pairs, alternating which goes first
-        if (i % 2 == 0) {
+        if (!measure_reference) {
+          accel_samples.push_back(TimedUs(accelerated, sql.second));
+        } else if (i % 2 == 0) {
           ref_samples.push_back(TimedUs(reference, sql.first));
           accel_samples.push_back(TimedUs(accelerated, sql.second));
         } else {
@@ -71,9 +78,11 @@ int main(int argc, char **argv) {
         }
       }
       const auto before = accelerated.ReadCounts();
-      const auto ref_start = driver::Clock::now();
-      for (int i = 0; i < count; ++i) reference.Exec(sql.first);
-      const double ref_workload_us = driver::ElapsedUs(ref_start, driver::Clock::now());
+      if (measure_reference) {
+        const auto ref_start = driver::Clock::now();
+        for (int i = 0; i < count; ++i) reference.Exec(sql.first);
+        ref_workload_us = driver::ElapsedUs(ref_start, driver::Clock::now());
+      }
       unsigned long long executed = 0;
       double accel_workload_us = 0;
       {

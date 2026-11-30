@@ -32,7 +32,7 @@ free_port() {
 load_env() { set -a; source "${ENV_FILE}"; set +a; }
 
 cmd_info() {
-  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "mounts": {"ro": [], "rw": []}, "docker": true}\n'
+  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "bench_multi_point": true, "mounts": {"ro": [], "rw": []}, "docker": true}\n'
 }
 
 # The instance's database (empty until `load`): `build` registers the extension in it.
@@ -90,15 +90,38 @@ cmd_down() {
   [[ ! -d "${STATE}/data" ]] ||
     docker run --rm -v "${STATE}:/state" --entrypoint sh "${BASE_IMAGE}" -c 'rm -rf /state/data'
   rm -rf "${STATE}"
+  # the templates of the state parent go with its last instance
+  [[ ! -d "${TEMPLATES}" ]] || ! find "$(dirname "${STATE}")" -mindepth 2 -name env -print -quit 2>/dev/null | grep -q . ||
+    return 0
+  [[ ! -d "${TEMPLATES}" ]] || docker run --rm -v "${TEMPLATES}:/t" --entrypoint sh "${BASE_IMAGE}" -c 'rm -rf /t/* /t/.[!.]*' || true
+  rmdir "${TEMPLATES}" 2>/dev/null || true
 }
 
-cmd_load() { # schema.sql [constraints.sql]
-  local schema="$1" constraints="${2:-}" tbl table
-  : "${ACCEL_DATASET_DIR:?}"
-  ensure_db
-  if [[ "$(cat "${STATE}/loaded" 2>/dev/null)" == "${ACCEL_DATASET_DIR}" ]]; then
-    return 0
-  fi
+# The loaded database as a copy of the data directory of an earlier instance of the same load (per state parent):
+# schema, constraints, dataset files and server image decide the key. The first instance loads and leaves its data
+# directory as the template; the others (concurrent ones wait for it) start from a copy and rename its database.
+TEMPLATES="$(dirname "${STATE}")/pg-templates"
+
+load_key() { # schema.sql constraints.sql
+  {
+    cat "$1" ${2:+"$2"}
+    docker image inspect -f '{{.Id}}' "${IMAGE}"
+    (cd "${ACCEL_DATASET_DIR}" && ls -l --time-style=+%s -- *.tbl 2>/dev/null)
+  } | sha1sum | cut -c1-16
+}
+
+as_root() { docker run --rm -v "${STATE}:${STATE}" -v "${TEMPLATES}:${TEMPLATES}" --entrypoint sh "${BASE_IMAGE}" -c "$1"; }
+
+wait_ready() {
+  local _
+  for _ in $(seq 1 90); do ready && return; sleep 1; done
+  docker logs "${NAME}" 2>&1 | tail -40 >&2
+  echo "timed out waiting for ${NAME}" >&2
+  return 1
+}
+
+load_tables() { # schema.sql constraints.sql
+  local schema="$1" constraints="$2" tbl table columns
   psql_in -d "${DB}" -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public'
   sed -E -f "${HOST_DIR}/schema_to_pg.sed" "${schema}" | psql_in -d "${DB}" -f -
   # in the schema's table order, so a foreign key's referenced table is loaded first
@@ -115,6 +138,33 @@ cmd_load() { # schema.sql [constraints.sql]
   done
   [[ -z "${constraints}" ]] || psql_in -d "${DB}" -f - <"${constraints}"
   psql_in -d "${DB}" -c 'ANALYZE'
+}
+
+cmd_load() { # schema.sql [constraints.sql]
+  local schema="$1" constraints="${2:-}" key template
+  : "${ACCEL_DATASET_DIR:?}"
+  ensure_db
+  if [[ "$(cat "${STATE}/loaded" 2>/dev/null)" == "${ACCEL_DATASET_DIR}" ]]; then
+    return 0
+  fi
+  key="$(load_key "${schema}" "${constraints}")"
+  template="${TEMPLATES}/${key}"
+  mkdir -p "${TEMPLATES}"
+  exec 9>"${TEMPLATES}/${key}.lock"
+  flock 9
+  if [[ -d "${template}" ]]; then
+    docker stop "${NAME}" >/dev/null
+    as_root "rm -rf '${STATE}/data'/* '${STATE}/data'/.[!.]* ; cp -a '${template}/data/.' '${STATE}/data/'"
+    docker start "${NAME}" >/dev/null
+    wait_ready
+    psql_in -d postgres -c "ALTER DATABASE \"$(cat "${template}/database")\" RENAME TO \"${DB}\"" >/dev/null
+  else
+    load_tables "${schema}" "${constraints}"
+    docker stop "${NAME}" >/dev/null
+    as_root "mkdir -p '${template}.partial' && cp -a '${STATE}/data' '${template}.partial/data' && echo '${DB}' >'${template}.partial/database' && mv '${template}.partial' '${template}'"
+    docker start "${NAME}" >/dev/null
+    wait_ready
+  fi
   echo "${ACCEL_DATASET_DIR}" >"${STATE}/loaded"
 }
 
