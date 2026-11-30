@@ -38,6 +38,23 @@ struct PostgresQueryCatalogRegistrar {
   }
 };
 
+// DDL that creates the query's SQL-visible functions (and row types), as one or more `;`-separated statements,
+// each preceded by its own DROP ... IF EXISTS. The module runs every registered text in accel_register_queries().
+struct PostgresQuerySql {
+  const char *workload;
+  int query_id;
+  const char *sql;
+};
+
+void RegisterPostgresQuerySql(PostgresQuerySql entry);
+
+struct PostgresQuerySqlRegistrar {
+  explicit PostgresQuerySqlRegistrar(PostgresQuerySql entry) { RegisterPostgresQuerySql(entry); }
+};
+
+// The registered texts, ordered by workload and query id.
+std::vector<PostgresQuerySql> PostgresQuerySqlEntries();
+
 const PostgresSharedQueryCatalogEntry &LookupPostgresQuery(const std::string &workload_name,
                                                             int query_id);
 

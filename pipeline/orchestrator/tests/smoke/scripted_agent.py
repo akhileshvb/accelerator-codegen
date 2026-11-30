@@ -206,6 +206,8 @@ def copy_benchmark_common(query_dir_: Path) -> None:
 def implementation(edit=None, then=None) -> str:
     """The reference accelerator, `edit`ed (given module.cpp) before the primitives are published; `then` runs last."""
     reference = REFERENCE / "accelerators" / benchmark() / f"q{QUERY}"
+    if not (reference / ENGINE / "aux" / "register.cpp").is_file():  # the implementation registers itself elsewhere: the scaffold goes
+        (query_dir() / ENGINE / "aux" / "register.cpp").unlink(missing_ok=True)
     for entry in sorted(reference.iterdir()):
         if entry.is_dir() and entry.name != ENGINE and entry.name not in SHARED_QUERY_DIRS:
             continue

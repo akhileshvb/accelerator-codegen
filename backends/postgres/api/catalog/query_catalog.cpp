@@ -1,6 +1,9 @@
 // GENERATED BACKEND — PostgreSQL query catalog registry (no query is named here).
 #include "backends/postgres/api/catalog/query_catalog.hpp"
 
+#include <algorithm>
+#include <cstring>
+#include <deque>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -17,7 +20,23 @@ std::map<std::pair<std::string, int>, PostgresSharedQueryCatalogEntry> &Registry
   return registry;
 }
 
+std::deque<PostgresQuerySql> &SqlRegistry() {
+  static std::deque<PostgresQuerySql> registry;
+  return registry;
+}
+
 } // namespace
+
+void RegisterPostgresQuerySql(PostgresQuerySql entry) { SqlRegistry().push_back(entry); }
+
+std::vector<PostgresQuerySql> PostgresQuerySqlEntries() {
+  std::vector<PostgresQuerySql> entries(SqlRegistry().begin(), SqlRegistry().end());
+  std::sort(entries.begin(), entries.end(), [](const PostgresQuerySql &a, const PostgresQuerySql &b) {
+    const int c = std::strcmp(a.workload, b.workload);
+    return c != 0 ? c < 0 : a.query_id < b.query_id;
+  });
+  return entries;
+}
 
 void RegisterPostgresQuery(const PostgresSharedQueryCatalogEntry &entry) {
   Registry()[{entry.workload_name, entry.query_id}] = entry;

@@ -28,6 +28,8 @@ extern "C" {
 #include "fmgr.h"
 }
 
+#include "backends/postgres/api/catalog/query_catalog.hpp" // the SQL registrar of a query's functions
+
 namespace accelerator_codegen::aux_state::engine::postgres {
 
 // Executor variants.
@@ -45,26 +47,11 @@ struct PostgresQueryExecutor {
   PostgresExecuteFn execute;
 };
 
-// DDL that creates the query's SQL-visible functions (and row types), as one
-// or more `;`-separated statements, each preceded by its own DROP ... IF
-// EXISTS.  Run by accel_register_queries().
-struct PostgresQuerySql {
-  const char *workload;
-  int query_id;
-  const char *sql;
-};
-
 void RegisterPostgresQueryExecutor(PostgresQueryExecutor entry);
-void RegisterPostgresQuerySql(PostgresQuerySql entry);
 
 struct PostgresQueryExecutorRegistrar {
   explicit PostgresQueryExecutorRegistrar(PostgresQueryExecutor entry) {
     RegisterPostgresQueryExecutor(entry);
-  }
-};
-struct PostgresQuerySqlRegistrar {
-  explicit PostgresQuerySqlRegistrar(PostgresQuerySql entry) {
-    RegisterPostgresQuerySql(entry);
   }
 };
 
