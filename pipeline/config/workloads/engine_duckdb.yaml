@@ -118,6 +118,9 @@ engine_profile:
   query_host:
     dataset_env: ACCEL_DB
     work_db_suffix: ".duckdb"
+    verus_runner:
+      target: verus_kit_runner
+      modes: [validate, differential, snapshots, bench, bench_writes, sql, exec, record]
 
   oracle:
     differential_db: "The workload's DuckDB database file (ACCEL_DB; a private copy per test)."
@@ -125,6 +128,7 @@ engine_profile:
 
   data_sql:
     dialect: duckdb
+    primary_keys_sql: "SELECT table_name, constraint_text FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' ORDER BY ALL"
 
   hazards:
     - symptom: "The process hangs at 0% CPU, or ThreadSanitizer reports a lock-order cycle, when the backend takes its own mutex inside an engine callback."

@@ -28,7 +28,7 @@ import tomllib
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import sqlglot
 
@@ -361,8 +361,8 @@ def _run_main(argv: list[str] | None = None) -> int:
         atexit.register(restore_quarantine, apply_foreign_engine_quarantine(repo_root, workload))
 
     # Verus mode: same front end, then the Verus pipeline's own stages.  It
-    # runs on DuckDB (in-process; no host bootstrap) and skips the C++
-    # base-accelerator prerequisite: it must not see C++ accelerators.
+    # builds the engine's Verus kit runner through the backend's host.sh (no host bootstrap) and skips the
+    # C++ base-accelerator prerequisite: it must not see C++ accelerators.
     if mode == "verus":
         from accel_pipeline.verus.stages import run_verus_pipeline
 
@@ -823,9 +823,10 @@ CHECKS: dict[str, Check] = {
 OPTIONAL_CHECKS: dict[str, Check] = {"live_models": live_models}
 
 
-def run_checks(probe: Probe, names: list[str] | None = None, *, models: bool = False) -> dict[str, list[str]]:
-    """{check: its problems}, printing each check's wall time."""
-    selected = {**CHECKS, **(OPTIONAL_CHECKS if models else {})}
+def run_checks(probe: Any, names: list[str] | None = None, *, models: bool = False,
+               checks: dict[str, Callable[[Any], list[str]]] | None = None) -> dict[str, list[str]]:
+    """{check: its problems}, printing each check's wall time. `checks`: another set than the C++ pipeline's."""
+    selected = checks or {**CHECKS, **(OPTIONAL_CHECKS if models else {})}
     report: dict[str, list[str]] = {}
     for name, check in selected.items():
         if names and name not in names:
@@ -857,14 +858,24 @@ def check_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models-config", type=Path, default=None)
     parser.add_argument("--models", action="store_true", help="also probe every configured model with one tiny codex turn")
     parser.add_argument("--only", action="append", default=[], help="run only this check (repeatable)")
+    parser.add_argument("--mode", choices=["cpp", "verus"], default=None, help="default: the workload's mode")
     args = parser.parse_args(argv)
     root = find_repo_root()
     load_repo_dotenv(root)
     cfg = load_pipeline_config(args.config, root)
     workload = load_workload(args.workload, root, engine=args.engine)
     cfg = apply_workload_overrides(cfg, workload)
-    probe = Probe(cfg, load_model_config(args.models_config, repo_root=root), workload, args.workload, args.query)
-    report = run_checks(probe, args.only or None, models=args.models)
+    model_config = load_model_config(args.models_config, repo_root=root)
+    if (args.mode or str(workload.get("mode") or "cpp")) == "verus":
+        if args.models:
+            parser.error("--models probes the C++ pipeline's steps; the Verus pipeline's models are checked without a call")
+        from accel_pipeline.verus import checks
+        from accel_pipeline.verus.context import build_context
+
+        report = run_checks(build_context(cfg, workload, args.workload, args.query), args.only or None,
+                            checks={**checks.CHECKS, "models": lambda _ctx: checks.models(cfg, model_config)})
+    else:
+        report = run_checks(Probe(cfg, model_config, workload, args.workload, args.query), args.only or None, models=args.models)
     for name, problems in report.items():
         for problem in problems:
             print(f"[{name}] {problem}")
@@ -902,6 +913,10 @@ def _query_of(workload: str, engine: str) -> int:
     return int(load_workload(workload, find_repo_root(), engine=engine).get("query_number") or 0)
 
 
+def _mode_of(workload: str, engine: str, mode: str | None) -> str:
+    return mode or str(load_workload(workload, find_repo_root(), engine=engine).get("mode") or "cpp")
+
+
 def _flags(pairs: dict[str, object]) -> list[str]:
     """argv for the flags that are set: {"--stage": "audit", "--resume": True}."""
     argv: list[str] = []
@@ -934,7 +949,8 @@ def cmd_run(args) -> int:
 
 def cmd_canary(args) -> int:
     argv = ["--workload", args.workload, "--models", str(args.models),
-            *_flags({"--engine": args.engine, "--stage": args.stage, "--until": args.until, "--rev": args.rev, "--work": args.work,
+            *_flags({"--engine": args.engine, "--mode": _mode_of(args.workload, args.engine, args.mode), "--stage": args.stage,
+                     "--until": args.until, "--rev": args.rev, "--work": args.work,
                      "--resume": args.resume, "--probe-models": args.probe_models})]
     return _smoke_driver("canary").main(argv)
 
@@ -943,14 +959,14 @@ def cmd_check(args) -> int:
 
     query = args.query if args.query is not None else _query_of(args.workload, args.engine)
     argv = ["--workload", args.workload, "--query", str(query),
-            *_flags({"--engine": args.engine, "--models-config": args.models_config, "--models": args.models})]
+            *_flags({"--engine": args.engine, "--mode": args.mode, "--models-config": args.models_config, "--models": args.models})]
     for name in args.only:
         argv += ["--only", name]
     return check_main(argv)
 
 
 def cmd_smoke(args) -> int:
-    argv = ["--workload", args.workload, "--engine", args.engine,
+    argv = ["--workload", args.workload, "--engine", args.engine, "--mode", _mode_of(args.workload, args.engine, args.mode),
             *_flags({"--case": args.case, "--adversarial": args.adversarial, "--jobs": args.jobs, "--rev": args.rev,
                      "--work": args.work})]
     return _smoke_driver("pipeline_smoke").main(argv)
@@ -993,6 +1009,7 @@ def build_parser() -> argparse.ArgumentParser:
     canary.add_argument("workload")
     canary.add_argument("--models", type=Path, required=True, help="the models config under test")
     canary.add_argument("--engine", default=None, help="default: the workload's first supported engine")
+    canary.add_argument("--mode", choices=["cpp", "verus"], help="default: the workload's mode")
     canary.add_argument("--stage", choices=STAGES, help="run this stage only (e.g. optimization again, with --resume)")
     canary.add_argument("--until", choices=STAGES[:-1], help="pause after this stage; --resume continues")
     canary.add_argument("--resume", action="store_true", help="continue the run in --work, with the pipeline of --rev")
@@ -1007,10 +1024,12 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--models", action="store_true", help="also probe every configured model with one tiny turn (cents)")
     check.add_argument("--models-config", type=Path)
     check.add_argument("--only", action="append", default=[], metavar="CHECK", help="run only this check (repeatable)")
+    check.add_argument("--mode", choices=["cpp", "verus"], help="default: the workload's mode")
 
     smoke = add("smoke", cmd_smoke, "run the pipeline with a scripted agent in a clean tree: no model calls, minutes")
     smoke.add_argument("--workload", default=DEFAULT_SMOKE_WORKLOAD)
     smoke.add_argument("--engine", default=None, help="default: the workload's first supported engine")
+    smoke.add_argument("--mode", choices=["cpp", "verus"], help="default: the workload's mode; verus replays recorded agents")
     cases = smoke.add_mutually_exclusive_group()
     cases.add_argument("--case", help="one adversarial case: the agent misbehaves and a guardrail must stop it")
     cases.add_argument("--adversarial", action="store_true", help="every adversarial case")

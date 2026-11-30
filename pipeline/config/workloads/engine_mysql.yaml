@@ -120,6 +120,7 @@ engine_profile:
   query_host:
     dataset_env: ACCEL_MYSQL_DOCKER
     work_db_suffix: ".mysql_work"
+    verus_runner: {na: "no Verus kit runner: the Verus pipeline does not run on MySQL"}
 
   oracle:
     differential_db: "TPC-H database in the mysql container, schema with utf8mb4_0900_bin text columns."

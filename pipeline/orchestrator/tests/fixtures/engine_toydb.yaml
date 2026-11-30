@@ -120,6 +120,7 @@ engine_profile:
   query_host:
     dataset_env: ACCEL_TPCH_DB
     work_db_suffix: ".toydb_work"
+    verus_runner: {na: "the toy engine has no Verus kit runner"}
 
   oracle:
     differential_db: "TPC-H ToyDB database file (ACCEL_TPCH_DB; a private copy per test)."

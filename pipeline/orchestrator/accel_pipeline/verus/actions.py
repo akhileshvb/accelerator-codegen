@@ -32,6 +32,7 @@ from typing import Any, Callable, Iterator
 
 from accel_pipeline import agent
 from accel_pipeline.agent import HOME, READONLY_LAYERS
+from accel_pipeline.data import cmake_args, host_info, read_data_sql, run_host_verb
 from accel_pipeline.gates import build_jobs, tail_marked
 from accel_pipeline.layout import PROOFLIB
 from accel_pipeline.prims import file_lock
@@ -45,6 +46,7 @@ from accel_pipeline.verus.context import (
     refresh_prooflib,
 )
 
+RUNNER_MODES = ("validate", "differential", "snapshots", "bench", "bench_writes", "sql", "exec", "record")  # what the gates call
 GEN_FILES = ("gen_spec.rs", "gen_obligations.rs", "gen_world.rs", "gen_ffi.rs")
 LIB_RS_REQUIRED = ("gen_spec", "gen_obligations", "kernel", "gen_world", "gen_ffi")
 
@@ -102,7 +104,7 @@ def sql2verus_bin(ctx: VerusContext) -> Path:
 def _sql2verus(ctx: VerusContext, out_dir: Path, *, inputs: Path | None) -> subprocess.CompletedProcess[str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     # the spec models the engine the accelerator runs on (e.g. how CHAR(n) compares)
-    cmd = [str(sql2verus_bin(ctx)), "--engine", str(ctx.setting("engine", "duckdb")),
+    cmd = [str(sql2verus_bin(ctx)), "--engine", ctx.engine,
            "--schema", ctx.schema_sql, "--query", ctx.query_sql,
            "--out", str(out_dir / "gen_spec.rs")]
     # a zero divisor follows the engine's profile unless the settings say otherwise (ieee | error);
@@ -271,12 +273,16 @@ def glue_hashes(ctx: VerusContext) -> dict[str, str]:
     return {f"glue/{p.name}": sha256_file(p) for p in glue_files(ctx)}
 
 
-def configure_build(ctx: VerusContext) -> dict[str, Any]:
-    """Configure the build dir (DuckDB engine) when it is not yet (a fresh tree)."""
-    proc = _run(["cmake", "-S", str(ctx.root), "-B", str(ctx.build_dir), "-G", "Ninja",
-                 "-DCMAKE_BUILD_TYPE=Release", "-DACCEL_CODEGEN_ENGINE=duckdb", "-DACCEL_CALIBRATE_AT_BUILD=OFF",
-                 f"-DACCEL_VERUS_LIB_DIR={ctx.lib_dir}"], timeout=1800)
-    return {"ok": proc.returncode == 0, "error": tail_marked(proc.stdout + proc.stderr, 3000)}
+def build_runner_target(ctx: VerusContext) -> subprocess.CompletedProcess[str]:
+    """The engine backend's `host.sh build` of the Verus kit runner (it configures the build dir when needed)."""
+    args = f"{cmake_args(ctx.engine)} -DACCEL_CALIBRATE_AT_BUILD=OFF -DACCEL_VERUS_LIB_DIR={ctx.lib_dir}"
+    return run_host_verb(ctx.root, ctx.engine, "build", ctx.runner_target, build_dir=Path(ctx.build_dir), timeout=7200,
+                         env={"ACCEL_CMAKE_ARGS": args, "ACCEL_BUILD_JOBS": str(build_jobs())})
+
+
+def data_sql(ctx: VerusContext) -> dict[str, Any]:
+    """The engine profile's data_sql block."""
+    return read_data_sql(ctx.engine, Path(ctx.pipeline_root))
 
 
 def _verus_env(ctx: VerusContext) -> dict[str, str]:
@@ -385,8 +391,7 @@ def ensure_runner(ctx: VerusContext) -> dict[str, Any]:
     with file_lock(Path(ctx.build_dir) / ".verus_build.lock"):
         if ctx.runner.is_file():
             return {"ok": True}
-        proc = _run(["cmake", "--build", ctx.build_dir, "--target", "verus_kit_runner", "-j",
-                     str(build_jobs())], timeout=7200)
+        proc = build_runner_target(ctx)
     if proc.returncode != 0:
         return {"ok": False, "error": tail_marked(proc.stdout + proc.stderr, 4000)}
     return {"ok": True}
@@ -406,8 +411,7 @@ def build_runner(ctx: VerusContext, *, proofs: bool = True, _foreign_retry: int 
         # under the lock: another pipeline's build never compiles a half-copied glue
         before = {p.name: p.read_bytes() for p in ctx.kit_dir.glob("*.[ch]pp")} if ctx.kit_dir.is_dir() else {}
         sync_glue(ctx)
-        proc = _run(["cmake", "--build", ctx.build_dir, "--target", "verus_kit_runner", "-j",
-                     str(build_jobs())], timeout=7200)
+        proc = build_runner_target(ctx)
         if proc.returncode != 0:
             # every pipeline links every query's glue: put back the last glue that built, so
             # this query's broken glue never fails another pipeline's build
@@ -483,7 +487,7 @@ def db_copy(ctx: VerusContext, which: str, tag: str) -> Path:
     src = Path(ctx.test_db if which == "test" else ctx.bench_db)
     d = Path(ctx.run_dir) / "dbs"
     d.mkdir(parents=True, exist_ok=True)
-    dst = d / f"{tag}.duckdb"
+    dst = d / f"{tag}{ctx.work_db_suffix}"
     for p in (dst, Path(str(dst) + ".wal")):
         if p.exists():
             p.unlink()
@@ -493,11 +497,8 @@ def db_copy(ctx: VerusContext, which: str, tag: str) -> Path:
     return dst
 
 
-_KEYS_SQL = "SELECT table_name, constraint_text FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' ORDER BY ALL"
-
-
 def _primary_keys(ctx: VerusContext, db: str) -> list[str]:
-    res = _runner(ctx, ["sql", db, _KEYS_SQL, "10000"], timeout=120)
+    res = _runner(ctx, ["sql", db, data_sql(ctx)["primary_keys_sql"], "10000"], timeout=120)
     if "rows" not in res:
         raise RuntimeError(f"reading the keys of {db}: {str(res.get('error'))[:500]}")
     return [f"ALTER TABLE {table} ADD {text}" for table, text in res["rows"]]
@@ -622,7 +623,7 @@ def validate_tests(ctx: VerusContext) -> dict[str, Any]:
         r.setdefault("errors", []).append("tests/txns/ has no transactions")
     drop_db(db)
     # the benchmarks replay bench_txns/ (else txns/) many times on the iteration dataset: they must apply there
-    db = Path(ctx.run_dir) / "dbs" / "validate_bench_writes.duckdb"
+    db = Path(ctx.run_dir) / "dbs" / f"validate_bench_writes{ctx.work_db_suffix}"
     try:  # not timed: no bench lock
         db = db_copy(ctx, "bench", "validate_bench_writes")
         w = _runner(ctx, ["bench_writes", str(db), str(tests_dir(ctx)), "3"], timeout=1200)
@@ -760,11 +761,11 @@ def sql(ctx: VerusContext, query: str, max_rows: int = 50, iteration: bool = Fal
 class _IterationSql:
     """data_shape_stats.Runner over the iteration dataset (in-process DuckDB scans it fast: exact statistics)."""
 
-    dialect = "duckdb"
     sample_rows = 10**12
 
     def __init__(self, ctx: VerusContext) -> None:
         self.ctx = ctx
+        self.dialect = str(data_sql(ctx).get("dialect") or "")
 
     def rows(self, sql: str, seconds: float) -> list[list[str | None]]:
         res = _runner(self.ctx, ["sql", self.ctx.bench_db, sql, str(10**9)], timeout=seconds)
@@ -825,7 +826,7 @@ def bench_size(ctx: VerusContext, mixes: list[float]) -> tuple[int, int]:
         except (ValueError, KeyError):
             pass
     target = float(cfg.get("target_sec", 180))
-    db = Path(ctx.run_dir) / "dbs" / "size_probe.duckdb"
+    db = Path(ctx.run_dir) / "dbs" / f"size_probe{ctx.work_db_suffix}"
     try:
         with file_lock(bench_lock(ctx)):  # the copy too: no pipeline waits holding a 300 MB copy
             db = db_copy(ctx, "bench", "size_probe")
@@ -923,7 +924,7 @@ def bench(ctx: VerusContext, mixes: list[float], *, store: str = "verus_global",
     if reps is None and ops is None:
         reps, ops = bench_size(ctx, mixes)
     cfg = ctx.setting("optimization.bench", {}) or {}
-    db = Path(ctx.run_dir) / "dbs" / f"bench_{tag}.duckdb"
+    db = Path(ctx.run_dir) / "dbs" / f"bench_{tag}{ctx.work_db_suffix}"
     try:
         with file_lock(bench_lock(ctx)):  # timed runs never overlap another run's (any tree)
             db = db_copy(ctx, "bench", tag)  # inside the lock: no pipeline waits holding a 300 MB copy
@@ -1046,9 +1047,9 @@ def _area(ctx: VerusContext, sym: str) -> str:
         return "kernel"
     if "verus_substrate" in sym or f"{ctx.benchmark}_world_verus" in sym:
         return "store"  # the substrate and the benchmark's world (the one Verus store)
-    if "verus_kit" in sym or "gen_glue" in sym or "DuckVerusHost" in sym or "KitModule" in sym:
+    if "verus_kit" in sym or "gen_glue" in sym or "VerusHost" in sym or "KitModule" in sym:
         return "glue"
-    if "duckdb" in sym:
+    if ctx.engine in sym.lower():
         return "engine"
     return "other"
 
@@ -1409,7 +1410,7 @@ def compare_glue(ctx: VerusContext, runner_call, sql_call, tests_dir: Path, db: 
             probes.append((f"rescan_{n}", d["sql"]))
             kout = _key_output(d["sql"], d["keys"])
             rescans[n] = {"key_out": kout}
-            r = sql_call(f'SELECT DISTINCT "{kout}" FROM ({d["sql"]}) AS r ORDER BY hash("{kout}") LIMIT 64')
+            r = sql_call(f'SELECT DISTINCT "{kout}" FROM ({d["sql"]}) AS r ORDER BY md5(CAST("{kout}" AS VARCHAR)) LIMIT 64')
             keys += [x[0] for x in r.get("rows") or [] if x and x[0] != "NULL" and "\n" not in x[0]]
     (out / "probes.tsv").write_text("".join(f"{n}\t{s}\n" for n, s in probes), encoding="utf-8")
     (out / "keys.txt").write_text("".join(f"{k}\n" for k in keys), encoding="utf-8")
@@ -1526,19 +1527,11 @@ def compare_glue(ctx: VerusContext, runner_call, sql_call, tests_dir: Path, db: 
 #
 # Each codex exec step (and the MCP server, codex's child) runs in a bubblewrap mount namespace that holds only:
 # the run's tree, read-write, except substrate/ and workloads/ (read-only; accelerators/prooflib/ stays writable:
-# prooflib_publish runs in the MCP server, inside this sandbox); the sibling DuckDB checkout, the Verus binary, the
+# prooflib_publish runs in the MCP server, inside this sandbox); the engine's own checkouts, the Verus binary, the
 # rust toolchain, the databases, codex itself (all read-only; the crate cache and cargo target dir read-write);
 # the system; the network.  Everything else under /home is an empty tmpfs.  Run the pipeline from a history-free
 # export of the clean tree: git history inside the root is visible to the agents like any other file.  The
 # mechanism (``agent.prefix``) is the core's; these are the Verus mounts.
-
-
-def _duckdb_root(ctx: VerusContext) -> Path | None:
-    """The engine checkout the build links, in the order cmake/FindSiblingDuckDB.cmake looks."""
-    primary = os.environ.get("ACCEL_PIPELINE_PRIMARY_REPO")
-    parents = [Path(primary).parent] if primary else []
-    cands = [os.environ.get("ACCEL_DUCKDB_ROOT")] + [p / "duckdb-dbcapture" for p in parents + [ctx.root.parent, ctx.root.parent.parent]]
-    return next((Path(c).resolve() for c in cands if c and Path(c).is_dir()), None)
 
 
 def sandbox_mounts(ctx: VerusContext) -> list[agent.Bind]:
@@ -1546,8 +1539,9 @@ def sandbox_mounts(ctx: VerusContext) -> list[agent.Bind]:
     root = ctx.root.resolve()
     binds: list[agent.Bind] = [("rw", root, root)]
     binds += agent.readonly_layer_binds(root, ctx.setting("sandbox_readonly_layers", list(READONLY_LAYERS)))
-    if (duck := _duckdb_root(ctx)) is not None:
-        binds.append(("ro", duck, duck))
+    needs = host_info(ctx.root, ctx.engine, Path(ctx.build_dir)) or {}  # what the engine's host.sh verbs need
+    for mode in ("ro", "rw"):
+        binds += agent.extra_binds(mode, (needs.get("mounts") or {}).get(mode) or [])
     # the Verus binary directory (VERUS_BIN's, else the tree's tools/verus), at its own path so VERUS_BIN means the same inside
     verus_dir = Path(os.path.realpath(ctx.setting("verus_bin"))).parent
     if verus_dir.is_dir() and not verus_dir.is_relative_to(root):

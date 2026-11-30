@@ -10,15 +10,14 @@
 #   schema_sql: workloads/<bench>/schema.sql
 # test_db / bench_db: the benchmark pack's `test_dataset_key` / `dataset_key` datasets of default.yaml;
 # correctness gates and optimization A/B work on per-run copies.
-# build_dir: build-release      # CMake build dir with the DuckDB engine (default: the pipeline's)
+# build_dir: build-release      # CMake build dir of the run's engine (default: the pipeline's)
 # lib_dir: build-verus          # kernel static libraries
 # verus_bin: <tree>/tools/verus/verus-x86-linux/verus   (or env VERUS_BIN)
 # The agents' OS sandbox (accel_pipeline/verus/actions.py, sandbox section): each codex step and
-# its MCP server see only this tree, the DuckDB checkout, toolchains and codex.
+# its MCP server see only this tree, what the engine's host.sh info mounts, toolchains and codex.
 # Preflight probes it and stops if anything else of $HOME is visible.
 # `none` runs codex unsandboxed (approvals are bypassed either way).
 sandbox: bwrap
-engine: duckdb                  # the engine the accelerator runs on: the spec models its semantics (sql2verus --engine)
 # div_zero: ieee                # a zero divisor: ieee (inf / NaN) | error (undefined); default from the engine
                                 # NULL-able parameters: <query>.nullable-params next to the query SQL ($n numbers)
 agent_retries: 2                # an agent step failing on a provider hiccup (429/5xx, dropped stream) is retried

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from accel_pipeline.data import split_tuple
-from accel_pipeline.verus import actions, context
+from accel_pipeline.verus import actions, checks, context
 from accel_pipeline.verus.actions import TOOLS
 from accel_pipeline.verus.context import VerusContext
 from accel_pipeline.verus.stages import Attempt, StopConfig, StopState, json_block, render, should_stop, uncovered
@@ -23,7 +23,8 @@ def _ctx(tmp: Path) -> VerusContext:
     ws = tmp / "ws"
     (ws / "crate" / "src").mkdir(parents=True)
     return VerusContext(
-        query=21, workload_name="w", benchmark="tpch", repo_root=str(tmp / "root"), pipeline_root=str(REPO / "pipeline"),
+        query=21, workload_name="w", benchmark="tpch", engine="engine", runner_target="runner", runner_modes=[],
+            work_db_suffix=".db", repo_root=str(tmp / "root"), pipeline_root=str(REPO / "pipeline"),
         build_dir=str(tmp / "build"), lib_dir=str(tmp / "lib"), crate="tpch_q21_vgen", accel_id="tpch_q21_vgen",
         ffi_prefix="tpchq21vgen", query_sql="", schema_sql="", test_db="", bench_db="", run_dir=str(tmp / "run"),
         workspace=str(ws), artifacts=str(tmp / "art"), settings={})
@@ -426,3 +427,27 @@ def test_a_proved_spec_counterexample_stops_the_kernel(tmp_path):
     (tmp_path / "analysis" / "spec_counterexample.md").write_text("lemma_no_answer in spec_diagnostics.rs", "utf-8")
     assert _spec_counterexample(run, {"error_list": ["- kernel.rs:3:1: error: postcondition not satisfied"]})
     assert not _spec_counterexample(run, {"error_list": ["- spec_diagnostics.rs:1:1: error: assertion failed"]})
+
+
+@pytest.mark.parametrize("profile", sorted((REPO / "pipeline/config/workloads").glob("engine_*.yaml")), ids=lambda p: p.stem)
+def test_every_engine_profile_states_its_verus_runner_and_the_context_takes_it(profile):
+    engine = profile.stem.removeprefix("engine_")
+    if engine == ".template":
+        pytest.skip("the template")
+    cfg = type("Cfg", (), {"engine_name": engine, "repo_root": REPO, "pipeline_root": REPO / "pipeline", "build_dir": REPO / "b",
+                           "datasets": {}})()
+    runner = yaml.safe_load(profile.read_text())["engine_profile"]["query_host"]["verus_runner"]
+    if "na" in runner:
+        with pytest.raises(ValueError, match="has no Verus kit runner"):
+            context.build_context(cfg, {"benchmark_name": "tpch"}, "w", 21)
+        return
+    ctx = context.build_context(cfg, {"benchmark_name": "tpch"}, "w", 21)
+    assert (ctx.engine, ctx.runner_target, ctx.runner_modes) == (engine, runner["target"], runner["modes"])
+    assert set(ctx.runner_modes) <= set(actions.RUNNER_MODES)
+    assert bool(checks.runner(ctx)) == (set(ctx.runner_modes) != set(actions.RUNNER_MODES))
+
+
+def test_a_missing_verus_toolchain_says_how_to_install_it(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctx.settings["verus_bin"] = str(tmp_path / "nowhere" / "verus")
+    assert any("scripts/install_verus.sh" in p for p in checks.toolchain(ctx))
