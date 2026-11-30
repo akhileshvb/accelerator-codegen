@@ -10,7 +10,8 @@
 namespace accelerator_codegen::pg_base {
 
 std::deque<KernelEntry> &KernelRegistry();
-const KernelEntry *FindKernel(int query_id, bool parallel);
+std::string KernelFunctionName(const KernelEntry &entry);
+const KernelEntry *FindKernel(const std::string &function);
 TaskFn FindTask(const char *name);
 
 //! Wire form of a batch between a parallel worker and the leader

@@ -28,7 +28,7 @@ void Run(const Args &args, ResultWriter &out) {
 	Emit(orders, rev, out);
 }
 
-const KernelRegistrar kRegistrar({3, false, &Run, kSqlArgs, kSqlReturns});
+const KernelRegistrar kRegistrar({"tpch", 3, false, &Run, kSqlArgs, kSqlReturns});
 
 } // namespace
 } // namespace accelerator_codegen::pg_base::q3

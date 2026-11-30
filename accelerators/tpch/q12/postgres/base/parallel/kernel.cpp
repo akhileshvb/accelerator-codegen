@@ -88,7 +88,7 @@ void Run(const Args &args, ResultWriter &out) {
 
 const TaskRegistrar kLineitemRegistrar(kLineitemTask, &LineitemTask);
 const TaskRegistrar kOrdersRegistrar(kOrdersTask, &OrdersTask);
-const KernelRegistrar kRegistrar({12, true, &Run, kSqlArgs, kSqlReturns});
+const KernelRegistrar kRegistrar({"tpch", 12, true, &Run, kSqlArgs, kSqlReturns});
 
 } // namespace
 } // namespace accelerator_codegen::pg_base::q12
