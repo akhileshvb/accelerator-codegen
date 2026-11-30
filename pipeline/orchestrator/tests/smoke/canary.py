@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import pipeline_smoke as smoke  # noqa: E402
+import verus_run  # noqa: E402
 
 from accel_pipeline import layout  # noqa: E402
 
@@ -53,7 +54,7 @@ def run_to_end(proc: subprocess.Popen, log: Path, timeout: float) -> int:
             return 124
         lines = log.read_text(errors="replace").splitlines()
         for line in lines[seen:]:
-            if line.startswith("=== stage") or "gate complete" in line or line.startswith("pipeline "):
+            if line.startswith(("=== stage", "=== verus stage")) or "gate complete" in line or line.startswith(("pipeline ", "verus pipeline")):
                 print(line[:200], flush=True)
         seen = len(lines)
         time.sleep(10)
@@ -84,11 +85,16 @@ def replace_tracked(tree: Path, source: Path) -> None:
         (tree / name).write_bytes(data)
 
 
+def base_tree(args, fixture: dict, env: dict[str, str]) -> Path:
+    return verus_run.base_tree(args.rev) if args.mode == "verus" else smoke.base_tree(args.rev, args.engine, fixture, env)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workload", required=True)
     parser.add_argument("--models", type=Path, required=True, help="the models config under test")
     parser.add_argument("--engine", default="duckdb")
+    parser.add_argument("--mode", choices=["cpp", "verus"], default="cpp", help="verus: the Verus pipeline (verus_run.py)")
     parser.add_argument("--rev", default="HEAD")
     parser.add_argument("--work", type=Path, default=None)
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("ACCEL_CANARY_TIMEOUT_SEC", 12 * 3600)))
@@ -98,25 +104,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--resume", action="store_true",
                         help="continue the run in --work: everything but the agents' files is updated to --rev's clean tree first")
     args = parser.parse_args(argv)
+    verus = args.mode == "verus"
+    if verus and (args.until or args.probe_models or args.stage != "all"):
+        parser.error("--until, --stage and --probe-models are for the C++ pipeline")
     try:
         for tool in ("bwrap", "codex", "git", "cmake", "rsync"):
             if not shutil.which(tool):
                 raise smoke.EnvironmentUnavailable(f"{tool} is not installed")
+        if verus:
+            verus_run.check_tools()
         fixture = smoke.read_fixture(args.workload, "fixture.json")
         env = smoke.run_inputs(args.engine, fixture)
         key = api_key()
         work = args.work or CANARY_HOME / "runs" / time.strftime("%Y%m%d-%H%M%S")
         if args.resume:
             tree = work / "tree"
-            replace_tracked(tree, smoke.base_tree(args.rev, args.engine, fixture, env))
+            replace_tracked(tree, base_tree(args, fixture, env))
             smoke.use_tree_databases(tree, fixture, env)
             smoke.run([*smoke.GIT, "add", "-A", "--", ".", *AGENT_OWNED], cwd=tree)
             smoke.run([*smoke.GIT, "commit", "-q", "--allow-empty", "-m", f"pipeline from {args.rev}"], cwd=tree)
             (work / "pipeline.log").replace(work / f"pipeline.{time.strftime('%H%M%S')}.log")
         else:
             work.mkdir(parents=True)
-            base = smoke.base_tree(args.rev, args.engine, fixture, env)
-            tree = smoke.new_tree(base, work, fixture, env)
+            tree = smoke.new_tree(base_tree(args, fixture, env), work, fixture, env)
     except (smoke.EnvironmentUnavailable, smoke.SmokeError, OSError) as exc:
         print(f"canary cannot run: {exc}", file=sys.stderr)
         return 2
@@ -128,8 +138,10 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copyfile(args.models, models)
     config = tree / "pipeline/config/default.yaml"
     query = int(fixture["query"])
-    pipeline = smoke.pipeline_args(args.workload, query, args.engine, models, config, args.stage) + (["--until", args.until] if args.until else []) \
-        + (["--resume"] if args.resume else [])
+    pipeline = (verus_run.pipeline_args(args.workload, query, args.engine, models, config) if verus else
+                smoke.pipeline_args(args.workload, query, args.engine, models, config, args.stage)
+                + (["--until", args.until] if args.until else [])) + (["--resume"] if args.resume else [])
+    launch = verus_run.launch if verus else smoke.launch
     print(f"[canary] {work}: tail -f {work / 'pipeline.log'}", flush=True)
 
     if args.probe_models and not args.resume:
@@ -139,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         if run_to_end(probe, work / "models_probe.log", 1800):
             print((work / "models_probe.log").read_text()[-3000:])
             return 1
-    proc = smoke.launch(tree, work, env, pipeline, data=(inputs,))
+    proc = launch(tree, work, env, pipeline, data=(inputs,))
     rc = run_to_end(proc, work / "pipeline.log", args.timeout)
     python = tree / "pipeline/orchestrator/.venv/bin/python"
     subprocess.run([str(python), "-m", "accel_pipeline", "timeline", str(work)], env={**os.environ, "PYTHONPATH": str(tree / "pipeline/orchestrator")})

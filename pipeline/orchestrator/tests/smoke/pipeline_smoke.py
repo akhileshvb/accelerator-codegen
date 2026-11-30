@@ -10,6 +10,7 @@ measurement lease.
 
     accel smoke --workload <fixtures/NAME> --engine <fixtures/engines/NAME> [--rev HEAD] [--work DIR]
                       [--case NAME | --adversarial [--jobs N]]
+    accel smoke --mode verus --workload tpch_q21_verus_smoke --engine duckdb      (the Verus pipeline, verus_run.py)
 
 --case runs one adversarial case (fixtures/cases.json): the scripted agent misbehaves in one way and the run has
 to be stopped by the guardrail meant for it, with the expected message in the log or the tools' answers.
@@ -287,7 +288,7 @@ def wait(proc: subprocess.Popen, timeout: float, log: Path, finished=lambda: Fal
         done = proc.poll() is not None
         lines = log.read_text(errors="replace").splitlines()
         now = time.monotonic()
-        marks += [(now, line) for line in lines[seen:] if line.startswith("=== stage") or "gate complete" in line]
+        marks += [(now, line) for line in lines[seen:] if line.startswith(("=== stage", "=== verus stage")) or "gate complete" in line]
         seen = len(lines)
         if done:
             return proc.returncode, marks
@@ -387,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workload", required=True)
     parser.add_argument("--engine", required=True)
+    parser.add_argument("--mode", choices=["cpp", "verus"], default="cpp", help="verus: the Verus pipeline on recorded agents (verus_run.py)")
     parser.add_argument("--rev", default="HEAD", help="the source revision the clean tree is made from")
     parser.add_argument("--reference-rev", default="", help="where the known-good accelerator comes from (default: --rev)")
     parser.add_argument("--work", type=Path, default=None, help="run directory (default: a new one under the smoke home)")
@@ -404,6 +406,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"smoke test cannot run: {exc}", file=sys.stderr)
         return 2
     try:
+        if args.mode == "verus":
+            import verus_run
+
+            return verus_run.run_smoke(args, fixture, env)
         if args.adversarial:
             return run_adversarial(args, fixture, env)
         return run_case(args, fixture, env, args.case)

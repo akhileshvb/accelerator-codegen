@@ -35,6 +35,27 @@
       },
       "description": "Explicitly not applicable, with the reason."
     },
+    "verus_runner": {
+      "type": "object",
+      "required": ["target", "modes", "primary_keys_sql"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The CMake target and binary name."
+        },
+        "modes": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The modes it implements (first argument): validate, differential, snapshots, bench, bench_writes, sql, exec, record."
+        },
+        "primary_keys_sql": {
+          "type": "string",
+          "description": "A statement the runner's sql mode runs, listing (table_name, constraint_text) of the database's PRIMARY KEY constraints, constraint_text being the `PRIMARY KEY (...)` clause an ALTER TABLE ... ADD accepts."
+        }
+      }
+    },
     "text": {
       "oneOf": [
         {
@@ -523,7 +544,8 @@
       "description": "How accelerator runs reach this engine's query host.",
       "required": [
         "dataset_env",
-        "work_db_suffix"
+        "work_db_suffix",
+        "verus_runner"
       ],
       "additionalProperties": false,
       "properties": {
@@ -534,6 +556,10 @@
         "work_db_suffix": {
           "description": "Suffix of per-worker copies of the engine's database.",
           "$ref": "#/$defs/text"
+        },
+        "verus_runner": {
+          "description": "The backend's Verus kit runner, which the Verus pipeline builds and runs.",
+          "oneOf": [{"$ref": "#/$defs/verus_runner"}, {"$ref": "#/$defs/na"}]
         }
       }
     },

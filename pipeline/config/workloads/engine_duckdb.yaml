@@ -118,6 +118,10 @@ engine_profile:
   query_host:
     dataset_env: ACCEL_DB
     work_db_suffix: ".duckdb"
+    verus_runner:
+      target: verus_kit_runner
+      modes: [validate, differential, snapshots, bench, bench_writes, sql, exec, record]
+      primary_keys_sql: "SELECT table_name, constraint_text FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' ORDER BY ALL"
 
   oracle:
     differential_db: "The workload's DuckDB database file (ACCEL_DB; a private copy per test)."

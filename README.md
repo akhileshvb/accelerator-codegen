@@ -99,7 +99,8 @@ Every backend, whatever the engine, is built, started and loaded through its own
 `backends/<engine>/host.sh` (`build`, `up`, `load`, ...; see
 `pipeline/prompts/engine_backend/host_contract.md`), which the engine_backend pipeline generates.
 
-Verus kits (needs the Verus toolchain under `tools/verus`, or `VERUS_BIN`):
+Verus kits (need the Verus toolchain: `scripts/install_verus.sh` unpacks the pinned release under `tools/verus` and
+installs the Rust toolchain it names; `VERUS_BIN` names another install):
 
 ```bash
 scripts/build_verus_crate.sh <crate_dir> <name> [--verify-only | --rlib | ...]   # one kit
@@ -168,7 +169,10 @@ accel canary tpch_q14_aux --models models.yaml           # real models, fresh sa
 accel run tpch_q3_aux --engine <engine>                    # one query end to end in this tree
 accel status <run dir>                                   # stage, last events, cost so far
 accel timeline <run dir>                                 # where the time and the money went
-accel run tpch_q21_aux --mode verus                      # Verus pipeline for one query
+accel check tpch_q21_aux --mode verus                    # Verus preflight: toolchain, sandbox, databases, models; no build, no model call
+accel smoke --mode verus --workload tpch_q21_verus_smoke   # the Verus pipeline on recorded agents (replay), no model call
+accel canary tpch_q3_aux --mode verus --models M.yaml    # the Verus pipeline with real models in a fresh clean tree
+accel run tpch_q21_aux --mode verus                      # Verus pipeline for one query (in this tree)
 accel run engine_<engine>                                # engine backend onboarding
 python -m accel_pipeline.pack --pack tpch_aux_parallel  # many runs, one worker each
 ```
@@ -192,6 +196,16 @@ python -m accel_pipeline.pack --pack tpch_aux_parallel  # many runs, one worker 
   one way (rebuild-on-write, a serial build, a data race, no quick_check, a dismissed check, a false blocker, no
   edits, ...) and must be stopped by its guardrail; `xfail` marks in `pipeline/orchestrator/tests/smoke/fixtures/cases.json`
   are guardrails not built yet. The happy path fails on any stage, gate or repair round that did not go clean.
+- The Verus pipeline (`--mode verus`) runs on the run's `--engine` (default: the workload's first): the engine's profile
+  names its Verus kit runner (`query_host.verus_runner`) and its SQL facts, and everything engine-specific goes
+  through `backends/<engine>/host.sh`. It needs `scripts/install_verus.sh` once (`accel check --mode verus` says what is
+  missing), and its first run compiles sql2verus (about 5 minutes, cached in `~/.cache/accel_verus`). Its agent steps
+  are sandboxed one by one, so the run itself is on the host: `accel canary --mode verus` builds the tree with
+  `scripts/make_verus_clean_tree.sh --rev REV --no-env` (a hand-made clean tree: `scripts/make_verus_clean_tree.sh DEST`),
+  and `accel smoke --mode verus` replays the reference kit of the query as the agents' work
+  (`pipeline/orchestrator/tests/smoke/verus_replay.py`): every gate runs for real, no model is called.
+  An engine whose backend lacks a runner mode the gates call is refused by `accel check --mode verus` before any build
+  (the Postgres runner has `validate`, `differential` and `snapshots` but not `bench`, `bench_writes`, `sql`, `exec`, `record`).
 - `accel smoke` and `accel canary` run from a source checkout (their fixtures are not in clean trees). Add a
   workload or engine as fixture data next to them; the known-good accelerator is taken from the revision under test.
   `ACCEL_HOST_LOCK_DIR` should name the lock directory of the real runs

@@ -972,7 +972,7 @@ class HostSql:
         cfg = ctx.pipeline_config
         self.cfg = cfg
         self.engine = str(ctx.workload.get("engine_name") or "")
-        profile = _read_data_sql(self.engine, pipeline_root(cfg.repo_root))
+        profile = read_data_sql(self.engine, pipeline_root(cfg.repo_root))
         self.dialect = str(profile.get("dialect") or "")  # empty: the neutral dialect
         self.catalog_sql = str(profile.get("catalog_columns_sql") or "")
         self.env = {**os.environ, **instance_env(cfg.repo_root, self.engine, cfg.build_dir)}
@@ -1035,7 +1035,7 @@ class HostSql:
         return self._table(sql, seconds, 10_000_000)[0][1:]
 
 
-def _read_data_sql(engine: str, root: Path) -> dict[str, Any]:
+def read_data_sql(engine: str, root: Path) -> dict[str, Any]:
     """The engine profile's data_sql block ({} when the engine states none)."""
     import yaml
 

@@ -100,6 +100,7 @@ engine_profile:
   query_host:
     dataset_env: "REPLACE_ME: env var carrying the dataset location to harness binaries"
     work_db_suffix: ".REPLACE_ME_work"  # per-worker database copy suffix
+    verus_runner: {na: "REPLACE_ME: {target: <CMake target of the Verus kit runner>, modes: [...]} or n/a"}
 
   oracle:
     differential_db: "REPLACE_ME"

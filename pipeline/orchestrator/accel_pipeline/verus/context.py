@@ -57,7 +57,7 @@ from typing import Any
 
 import yaml
 
-from accel_pipeline.config import query_artifacts_dir, with_facts
+from accel_pipeline.config import load_engine_profile, query_artifacts_dir, with_facts
 from accel_pipeline.data import fresh_seed, n_params, split_tuple
 from accel_pipeline.layout import PROOFLIB, query_dir, workload_query_sql, workload_schema_sql
 
@@ -67,6 +67,11 @@ class VerusContext:
     query: int
     workload_name: str
     benchmark: str
+    engine: str
+    runner_target: str  # the engine backend's Verus kit runner (CMake target and binary name)
+    runner_modes: list[str]  # what it implements
+    primary_keys_sql: str  # the runner's sql mode lists the database's primary keys with it
+    work_db_suffix: str  # a database copy's file suffix
     repo_root: str  # build tree
     pipeline_root: str
     build_dir: str
@@ -110,7 +115,7 @@ class VerusContext:
 
     @property
     def runner(self) -> Path:
-        return Path(self.build_dir) / "verus_kit_runner"
+        return Path(self.build_dir) / self.runner_target
 
     def setting(self, key: str, default: Any = None) -> Any:
         cur: Any = self.settings
@@ -149,6 +154,10 @@ def build_context(pipeline_config: Any, workload: dict[str, Any], workload_name:
     root = Path(pipeline_config.repo_root)
     primary = Path(os.environ.get("ACCEL_PIPELINE_PRIMARY_REPO") or root)
     settings = load_verus_settings(Path(pipeline_config.pipeline_root), workload)
+    engine = str(pipeline_config.engine_name)
+    query_host = load_engine_profile(engine, Path(pipeline_config.pipeline_root))["query_host"]
+    if "na" in (runner := query_host["verus_runner"]):
+        raise ValueError(f"engine {engine!r} has no Verus kit runner: {runner['na']}")
     bench = str(workload.get("benchmark_name") or "tpch")
     crate = str(settings.get("crate") or f"{bench}_q{query}_vgen")
     accel_id = str(settings.get("accelerator_id") or crate)
@@ -180,6 +189,11 @@ def build_context(pipeline_config: Any, workload: dict[str, Any], workload_name:
         query=query,
         workload_name=workload_name,
         benchmark=bench,
+        engine=engine,
+        runner_target=runner["target"],
+        runner_modes=runner["modes"],
+        primary_keys_sql=runner["primary_keys_sql"],
+        work_db_suffix=str(query_host["work_db_suffix"]),
         repo_root=str(root),
         pipeline_root=str(pipeline_config.pipeline_root),
         build_dir=str(Path(resolve(build_dir))),
@@ -271,7 +285,7 @@ def create_workspace(ctx: VerusContext, workload: dict[str, Any], *, measure: bo
     info = {
         "benchmark": ctx.benchmark,
         "query": ctx.query,
-        "engine": "duckdb",
+        "engine": ctx.engine,
         "parameters": workload.get("parameters") or [],
         "output_schema": workload.get("output_schema") or [],
         "dependent_tables": [t.get("name") for t in workload.get("dependent_tables") or [] if isinstance(t, dict)],

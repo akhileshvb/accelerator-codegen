@@ -8,3 +8,7 @@
   kind: engine
   match: '.'
   reason: the finder of a third-party checkout (the reference engine the harnesses compare against), not a generated backend; the substrate does not use it
+- file: "pipeline/config/workloads/engine_*.yaml"
+  kind: target
+  match: '^(verus_kit_runner|test_postgres_verus_kit)$'
+  reason: the profile states the backend's Verus kit runner, the target the Verus pipeline builds and runs through host.sh

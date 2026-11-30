@@ -117,6 +117,10 @@ engine_profile:
   query_host:
     dataset_env: PG_CONFIG
     work_db_suffix: ".postgres_work"
+    verus_runner:
+      target: test_postgres_verus_kit
+      modes: [validate, differential, snapshots]
+      primary_keys_sql: "SELECT c.relname, pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid WHERE k.contype = 'p' ORDER BY 1, 2"
 
   oracle:
     differential_db: "TPC-H database loaded into the postgres container, text columns in C collation."
