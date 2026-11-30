@@ -9,7 +9,7 @@ failed has status "cancelled".
 Background gates keep running while the agent keeps working. request_gate(background=True) starts one
 (start_background_gate, which runs `python -m accel_pipeline.gates`); gate_status reads it (background_status).
 At stage exit the orchestrator asks reusable_background_result before running a gate: a passing background run is
-reused only if the code stamp is the same at its start, at its end and now. Background state:
+reused only if the code stamp (less the files the gate itself writes) is the same at its start and its end, and the code is as it ended now. Background state:
 <artifacts>/gates/bg/<gate>.json; the gate's own files go under <artifacts>/gates/bg/<gate>/, so a background run
 never overwrites the canonical gate result. Each background gate runs on its own engine instance; builds share the
 build dir under build_lock.
@@ -952,7 +952,8 @@ def start_background_gate(pipeline_config: PipelineConfig, workload: dict[str, A
         return state
     path.parent.mkdir(parents=True, exist_ok=True)
     state = {"gate": gate, "status": REQUESTED, "started_at": time.time(),
-             "stamp_start": current_stamp(pipeline_config, workload, query),
+             "stamp_start": current_stamp(pipeline_config, workload, query,
+                                          exclude=_gate_outputs(pipeline_config, workload, query, gate)),
              "check_version": check_version(pipeline_config.repo_root),
              "cwd": str(pipeline_config.repo_root),
              "argv": [sys.executable, "-m", "accel_pipeline.gates", "--repo-root", str(pipeline_config.repo_root),
@@ -1061,7 +1062,8 @@ def reusable_background_result(pipeline_config: PipelineConfig, workload: dict[s
         return None
     if state.get("check_version") != check_version(pipeline_config.repo_root):
         return None
-    if not (state["stamp_start"] == state.get("stamp_end") == current_stamp(pipeline_config, workload, query)):
+    if not (state["stamp_start"] == state.get("stamp_run_end")
+            and state.get("stamp_end") == current_stamp(pipeline_config, workload, query)):
         return None
     data = {**(state.get("data") or {}), "status": "pass", "reused": "background"}
     return GateResult(name=gate, status="pass", data=data, path=_state_path(pipeline_config, workload, query, gate))
@@ -1080,6 +1082,8 @@ def _run(args: argparse.Namespace) -> int:
         env["ACCEL_ENGINE_STATE_DIR"] = f"{os.environ['ACCEL_ENGINE_STATE_DIR']}-{args.gate}-bg"
     result = run_gate(pipeline_config, args.gate, args.query, workload, env=env, out_dir=out_dir)
     state.update(status=result.status, data=result.data, finished_at=time.time(),
+                 stamp_run_end=current_stamp(pipeline_config, workload, args.query,
+                                             exclude=_gate_outputs(pipeline_config, workload, args.query, args.gate)),
                  stamp_end=current_stamp(pipeline_config, workload, args.query))
     path.write_text(json.dumps(state, indent=2), encoding="utf-8")
     return 0
