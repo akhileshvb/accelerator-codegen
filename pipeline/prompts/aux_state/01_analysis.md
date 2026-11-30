@@ -34,6 +34,12 @@ Design a stateful (aux-state) accelerator for **{{display_name}}** **Q{{query_nu
 
 Write `{{full_analysis_path}}` per schema.
 
+**Time budget.** A pass is about 12 minutes of wall time, and output tokens are the time: spend roughly the first 8
+minutes measuring and choosing the design, and by minute 10 write a complete first `analysis.json`. Then refine it with
+`update_analysis` (an edit names only the field it changes), verify, and stop. Do not write out exploration you will not use;
+a rejected candidate needs only what the schema requires of it. A design that meets the checks beats a perfect one.
+
+
 - **Initial run:** use the **Query** SQL and the data (measured with the **Data** tools, plus workload hints) to choose aux state — no post-implementation measurements.
 - **Revision run** (non-empty evidence above): use measured bottlenecks; emit a new complete correctness contract.
 - Declining the query is not an outcome: the analysis always delivers a design. A semantic corner case the state cannot maintain cheaply (overflow, non-finite values, duplicate keys) gets a local fallback condition, detected in O(1) or O(log n) from maintained state and engaged only for the bindings it can affect, never a global fallback and never `recommended: false`. Record remaining doubts in `signals_against`.

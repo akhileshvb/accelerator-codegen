@@ -73,6 +73,11 @@ as much as the first pass. Do the estimates for your design yourself and fix wha
 
 {{include:shared/critic_checks.md}}
 
+**Time budget.** A pass is about 12 minutes of wall time, and output tokens are the time: spend roughly the first 8
+minutes measuring and choosing the design, and by minute 10 write a complete first `analysis/analysis.json` and `inputs/q.inputs`. Then refine it with
+`verus_update_analysis` (an edit names only the field it changes), verify, and stop. Do not write out exploration you will not use;
+a rejected candidate needs only what the schema requires of it. A design that meets the checks beats a perfect one.
+
 Write `inputs/q.inputs` and `analysis/analysis.json`:
 `{"aux_state": "...", "keys": "...", "read_path": "...", "maintenance": {"<table>": "..."}, "rescans": "...", "complexity": {"state_bytes": "...", "build": "...", "write": "...", "read": "..."}, "widths": "...", "proof": "...", "final_answer_cache": null | "justification", "risks": ["..."]}`.
 Run `verus_check_inputs` until sql2verus accepts the inputs, and read the

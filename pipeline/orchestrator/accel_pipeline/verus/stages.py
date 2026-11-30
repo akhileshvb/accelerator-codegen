@@ -434,13 +434,26 @@ def spec(r: Run) -> None:
     r.state.save(r.ctx)
     key = _spec_audit_key(r.ctx)
     reused = _reused_spec_audit(r.ctx, key) if r.ctx.setting("stages.reuse_spec_audit", True) else None
-    if reused is not None:
+    # The audit reads only the SQL and the spec; the tests are black-box on the query, the schema and the data
+    # (the design does not change what they check). They run while the analysis does.
+    jobs: dict[str, Any] = {"analysis": _analysis_and_mark, "tests": _tests_and_mark}
+    if reused is None:
+        jobs["spec_audit"] = lambda run: _spec_audit(run, key)
+    else:
         (r.ctx.ws / "analysis").mkdir(parents=True, exist_ok=True)
         (r.ctx.ws / "analysis" / "spec_audit.json").write_text(json.dumps(reused, indent=2), encoding="utf-8")
         r.note("spec audit reused: an accepted audit of this exact SQL, schema and generated spec")
-        return
-    # the audit reads only the SQL and the spec: the analysis (a later stage) runs meanwhile
-    r.parallel({"spec_audit": lambda run: _spec_audit(run, key), "analysis": _analysis_and_mark})
+    todo = {name: fn for name, fn in jobs.items() if name not in r.state.done}
+    if todo:
+        r.parallel(todo)
+
+
+def _tests_and_mark(r: Run) -> None:
+    try:
+        _tests(r)
+        r.mark_done("tests")
+    finally:
+        r.tests_settled.set()
 
 
 def _analysis_and_mark(r: Run) -> None:
@@ -580,19 +593,12 @@ def freeze(r: Run) -> None:
                                "(sql2verus must be fixed): " + issues)
         run.mark_done("obligations_audit")
 
-    def tests_job(run: Run) -> None:
-        try:
-            _tests(run)
-            run.mark_done("tests")
-        finally:
-            run.tests_settled.set()
-
     def glue_job(run: Run) -> None:
         _glue(run)
         run.mark_done("glue")
 
     # independent after freeze B: they read the frozen inputs / header, write different dirs
-    jobs = {"obligations_audit": audit, "tests": tests_job, "glue": glue_job}
+    jobs = {"obligations_audit": audit, "tests": _tests_and_mark, "glue": glue_job}
     # on resume, skip what an earlier attempt of this group already finished
     todo = {name: fn for name, fn in jobs.items() if name not in r.state.done}
     for name in jobs.keys() - todo.keys():

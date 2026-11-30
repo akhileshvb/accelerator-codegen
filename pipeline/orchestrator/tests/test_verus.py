@@ -248,6 +248,26 @@ def test_parallel_jobs_overlap_and_failures_stop_the_run(tmp_path: Path) -> None
     assert seen == ["tests"]  # the other job still finished before the stop
 
 
+def test_the_tests_are_written_while_the_analysis_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from accel_pipeline.verus import actions, stages
+
+    ctx = _ctx(tmp_path)
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    state = stages.VerusState()
+    run = stages.Run(ctx, state, {}, None, None, {}, False)
+    seen = []
+    monkeypatch.setattr(actions, "freeze_spec", lambda c: {"ok": True})
+    monkeypatch.setattr(stages, "_spec_audit_key", lambda c: "key")
+    monkeypatch.setattr(stages, "_reused_spec_audit", lambda c, key: {"verdict": "ok"})
+    monkeypatch.setattr(stages, "_analysis", lambda r: seen.append("analysis"))
+    monkeypatch.setattr(stages, "_tests", lambda r: seen.append("tests"))
+    stages.spec(run)
+    assert sorted(seen) == ["analysis", "tests"] and set(state.done) == {"analysis", "tests"} and run.tests_settled.is_set()
+    seen.clear()
+    stages.spec(run)  # a resume skips what finished
+    assert seen == []
+
+
 def test_mcp_registration_serves_every_tool_with_its_own_parameters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every tool is registered under its name with its body's parameters (without the run context); a failing
     call answers the agent with JSON, not an exception."""
