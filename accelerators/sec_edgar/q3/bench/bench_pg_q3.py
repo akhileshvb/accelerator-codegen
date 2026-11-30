@@ -48,7 +48,7 @@ def main():
     c.cursor().execute("PREPARE q3_plain AS " + TEMPLATE)
     answered = None
     for k, drawn in enumerate(sets):
-        lits = drawn["cpp"]
+        lits = drawn["args"]
         ref = "EXECUTE q3_plain(%s)" % lits
         acc = "SELECT * FROM accel_sec_edgar_q3_aux(%s)" % lits
         timed(c, ref)
@@ -68,7 +68,7 @@ def main():
             answered = drawn
     assert answered is not None, "none of the drawn parameter sets has an answer"
     cell = answered["params"]
-    ACC = "SELECT * FROM accel_sec_edgar_q3_aux(%s)" % answered["cpp"]
+    ACC = "SELECT * FROM accel_sec_edgar_q3_aux(%s)" % answered["args"]
     c2 = conn()
     timed(c2, ACC)
     # write overhead on the live state: single-row num updates / sub updates

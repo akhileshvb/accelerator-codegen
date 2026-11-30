@@ -273,9 +273,13 @@ def bundle(tmp_path):
     shutil.copytree(REPO_ROOT / "workloads" / "kestrel", tmp_path / "workloads" / "kestrel")
     db = tmp_path / "source.db"
     db.touch()
-    workload = {"benchmark_name": "kestrel", "workload_kind": "aux_state", "dataset_key": "kestrel_sf1", "dataset_db": str(db),
-                "reference_sql_path": str(tmp_path / "workloads/kestrel/instances/seed_1/01.sql"),
-                "parameters": [{"name": "a", "type": "DATE"}, {"name": "b", "type": "DATE"}, {"name": "c", "type": "VARCHAR"}],
+    (tmp_path / "accelerators/kestrel/q1").mkdir(parents=True)
+    reference = tmp_path / "accelerators/kestrel/q1/reference.sql"
+    reference.write_text("SELECT 1")
+    workload = {"benchmark_name": "kestrel", "workload_kind": "aux_state", "dataset_db": str(db), "db_env_var": "ACCEL_KESTREL_DB",
+                "reference_sql_path": str(reference),
+                "parameters": [{"name": "a", "type": "DATE", "date": ["2024-01-01", "2024-02-01"]},
+                               {"name": "b", "type": "DATE", "derived": "a + 1 month"}, {"name": "c", "type": "VARCHAR", "choice": ["x"]}],
                 "aux_bench_sweep": {"suites": "sale_append"}}
     return lambda **changes: SimpleNamespace(cfg=SimpleNamespace(repo_root=tmp_path), workload={**workload, **changes}, query=1), tmp_path
 
@@ -287,9 +291,9 @@ def test_a_complete_workload_bundle_has_no_problems(bundle):
 
 @pytest.mark.parametrize("remove, expected", [
     ("workloads/kestrel/schema.sql", "the schema is missing"),
-    ("workloads/kestrel/q1.sql", "the query template is missing"),
-    ("workloads/kestrel/test_db_subset.sql", "the test-database subset"),
-    ("workloads/kestrel/instances/seed_1/01.sql", "the reference SQL (reference_sql_path) is missing"),
+    ("workloads/kestrel/queries/q1.sql", "the query template is missing"),
+    ("workloads/kestrel/workload.yaml", "the workload definition"),
+    ("accelerators/kestrel/q1/reference.sql", "the reference SQL"),
 ])
 def test_the_workload_check_names_a_missing_file(bundle, remove, expected):
     probe, root = bundle
@@ -298,12 +302,13 @@ def test_the_workload_check_names_a_missing_file(bundle, remove, expected):
 
 
 @pytest.mark.parametrize("changes, expected", [
-    ({"reference_sql_path": "workloads/kestrel/q1.sql"}, "unbound $n placeholders"),
+    ({"reference_sql_path": "workloads/kestrel/queries/q1.sql"}, "unbound $n placeholders"),
     ({"parameters": []}, "declares 0 parameters, the query template takes 3"),
-    ({"parameters": [{"name": "a", "type": "DATE"}, {"name": "b", "type": "DATE"}, {"name": "c"}]}, "needs a name and a SQL type"),
+    ({"parameters": [{"name": "a", "type": "DATE", "int": [1, 2]}, {"name": "b", "type": "DATE", "int": [1, 2]}, {"name": "c", "int": [1, 2]}]}, "needs a name and a SQL type"),
     ({"aux_bench_sweep": {}}, "names no write suite"),
     ({"dataset_db": "/nonexistent.db"}, "source database /nonexistent.db does not exist"),
-    ({"dataset_db": ""}, "no `datasets:` entry"),
+    ({"dataset_db": ""}, "ACCEL_KESTREL_DB is unset"),
+    ({"parameters": [{"name": "a", "type": "DATE"}] * 3}, "exactly one of"),
 ])
 def test_the_workload_check_names_a_wrong_field(bundle, changes, expected):
     probe, _ = bundle

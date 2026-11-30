@@ -125,7 +125,7 @@ def test_a_table_no_key_links_keeps_its_first_rows():
     out = cut_selects(["num", "pre", "notes"], [], {"num": 50, "pre": 9_600_799, "notes": 10},
                       {"num": ["ddate"], "pre": ["report", "line"], "notes": []}, 5)
     assert out["pre"] == "SELECT * FROM pre ORDER BY report, line LIMIT 5"
-    assert out["notes"] == "SELECT * FROM notes LIMIT 5" and "%" not in out["pre"]
+    assert out["notes"] == "SELECT * FROM notes ORDER BY 1 LIMIT 5" and "%" not in out["pre"]
 
 
 def test_a_text_join_key_is_sampled_by_rank_not_by_another_integer_column():
@@ -230,7 +230,7 @@ def test_the_children_of_a_kept_key_are_all_kept(cut_env):
 
 def test_every_table_of_the_dataset_is_cut_even_when_the_query_does_not_read_it(cut_env, tmp_path):
     cfg, workload, data = cut_env
-    cfg.repo_root.joinpath("workloads", "acme", "q1.sql").write_text("SELECT COUNT(*) FROM events WHERE amount > $1")  # no orders
+    cfg.repo_root.joinpath("workloads", "acme", "queries", "q1.sql").write_text("SELECT COUNT(*) FROM events WHERE amount > $1")  # no orders
     (data / "orders.tbl").write_text("1|k|r|1|\n")
     cuts = ensure_cut_datasets(cfg, workload, 1)
     assert {p.name for p in cuts.subset.glob("*.tbl")} == {"events.tbl", "orders.tbl"} and rows_of(cuts.subset, "events")

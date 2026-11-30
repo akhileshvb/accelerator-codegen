@@ -24,14 +24,14 @@ def make_replay(source: Path, rev: str, benchmark: str, query: int, dest: Path) 
     """`dest/<agent step>/files/...` from the reference kit of `benchmark` q`query` at `rev` of `source`."""
     reference = dest / "reference"
     reference.mkdir(parents=True)
-    paths = [f"accelerators/{benchmark}/q{query}", f"workloads/{benchmark}/q{query}.inputs"]
+    paths = [f"accelerators/{benchmark}/q{query}"]
     archive = subprocess.Popen(["git", "-C", str(source), "archive", rev, *paths], stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x", "-C", str(reference)], stdin=archive.stdout, check=True)
     if archive.wait():
         raise RuntimeError(f"git archive {rev} {paths} failed")
     kit = reference / f"accelerators/{benchmark}/q{query}/verus_kit" / f"{benchmark}_q{query}_vgen"
     steps = {
-        "verus_analysis": [(reference / f"workloads/{benchmark}/q{query}.inputs", "inputs/q.inputs")],
+        "verus_analysis": [(reference / f"accelerators/{benchmark}/q{query}/verus_kit/q.inputs", "inputs/q.inputs")],
         "verus_tests": [(reference / f"accelerators/{benchmark}/q{query}/tests/workload", "tests")],
         "verus_glue": [(kit / "glue.cpp", "glue/glue.cpp")],
         "verus_kernel": [(kit / "crate/src", "crate/src")],

@@ -397,7 +397,7 @@ def run_gate(
         ctx_path = Path(shutil.copy(ctx_path, out_dir / ctx_path.name))
         gate_env["ACCEL_GATE_OUT_DIR"] = str(out_dir)
     gate_env["ACCEL_GATE_CONTEXT"] = str(ctx_path)
-    gate_env["ACCEL_AUX_BENCHMARK"] = str(workload.get("benchmark_name") or "tpch")
+    gate_env["ACCEL_AUX_BENCHMARK"] = benchmark_of(workload)
     gate_env["ACCEL_PIPELINE_BENCHMARK"] = gate_env["ACCEL_AUX_BENCHMARK"]
     engine_name = str(workload.get("engine_name") or "").strip().lower()
     if engine_name:

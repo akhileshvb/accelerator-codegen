@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr const char *kReferenceSqlPath = "workloads/sec_edgar/instances/seed_1/06.sql";
+constexpr const char *kReferenceSqlPath = "accelerators/sec_edgar/q6/reference.sql";
 
 } // namespace
 

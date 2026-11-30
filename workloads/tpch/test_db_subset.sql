@@ -1,8 +1,8 @@
 -- Small TPC-H subset for fast shared-interface tests (tpch_test.duckdb).
 --
 -- Run in a fresh DuckDB database with the source (SF1) database attached
--- read-only as `src`. Built by scripts/setup_tpch_test_db.sh and, for ctest,
--- by make_tpch_test_db (eval/tests/make_tpch_test_db.cpp) into the build dir.
+-- read-only as `src`. Built by scripts/make_test_db.py (also ctest's
+-- tpch_test_db fixture), which puts the rows into tables made from schema.sql.
 --
 -- seed_lineitems picks lineitems that give each shared query's catalog probe
 -- (probe_select_sql) a row to update; the tables then keep every row those
@@ -12,7 +12,7 @@ SELECT DISTINCT l_orderkey, l_linenumber FROM (
     (SELECT l_orderkey, l_linenumber
      FROM src.lineitem
      WHERE l_shipdate <= DATE '1998-12-01' - INTERVAL '90' DAY
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l.l_orderkey, l.l_linenumber
      FROM src.lineitem l
@@ -21,7 +21,7 @@ SELECT DISTINCT l_orderkey, l_linenumber FROM (
      WHERE c.c_mktsegment = 'BUILDING'
        AND o.o_orderdate < DATE '1995-03-15'
        AND l.l_shipdate > DATE '1995-03-15'
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l_orderkey, l_linenumber
      FROM src.lineitem
@@ -29,52 +29,52 @@ SELECT DISTINCT l_orderkey, l_linenumber FROM (
        AND l_shipdate < DATE '1996-01-01'
        AND l_discount BETWEEN 0.02 AND 0.04
        AND l_quantity < 25
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l_orderkey, l_linenumber
      FROM src.lineitem
      WHERE l_returnflag = 'R'
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l_orderkey, l_linenumber
      FROM src.lineitem
      WHERE l_shipmode IN ('MAIL', 'SHIP')
        AND l_receiptdate >= DATE '1995-01-01'
        AND l_receiptdate < DATE '1995-01-01' + INTERVAL '1' year
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l_orderkey, l_linenumber
      FROM src.lineitem
      WHERE l_shipdate >= DATE '1995-06-01'
        AND l_shipdate < DATE '1995-06-01' + INTERVAL '1' month
-     LIMIT 120)
+     ORDER BY l_orderkey, l_linenumber LIMIT 120)
     UNION
     (SELECT l.l_orderkey, l.l_linenumber FROM src.lineitem l
      JOIN src.part p ON l.l_partkey = p.p_partkey
-     WHERE p.p_size = 10 AND p.p_type LIKE '%BRASS%' LIMIT 80)
+     WHERE p.p_size = 10 AND p.p_type LIKE '%BRASS%' ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem l
      JOIN src.orders o ON l.l_orderkey = o.o_orderkey
      WHERE o.o_orderdate >= DATE '1996-01-01'
-       AND o.o_orderdate < DATE '1997-01-01' LIMIT 80)
+       AND o.o_orderdate < DATE '1997-01-01' ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem
-     WHERE l_shipdate BETWEEN DATE '1995-01-01' AND DATE '1996-12-31' LIMIT 80)
+     WHERE l_shipdate BETWEEN DATE '1995-01-01' AND DATE '1996-12-31' ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem
      WHERE l_shipdate >= DATE '1994-11-01'
-       AND l_shipdate < DATE '1995-02-01' LIMIT 80)
+       AND l_shipdate < DATE '1995-02-01' ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem
-     WHERE l_quantity > 300 LIMIT 80)
+     WHERE l_quantity > 300 ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem l
      JOIN src.part p ON l.l_partkey = p.p_partkey
-     WHERE p.p_brand IN ('Brand#31', 'Brand#12', 'Brand#51') LIMIT 80)
+     WHERE p.p_brand IN ('Brand#31', 'Brand#12', 'Brand#51') ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     (SELECT l_orderkey, l_linenumber FROM src.lineitem l
      JOIN src.orders o ON l.l_orderkey = o.o_orderkey
-     WHERE o.o_orderstatus = 'F' LIMIT 80)
+     WHERE o.o_orderstatus = 'F' ORDER BY l_orderkey, l_linenumber LIMIT 80)
     UNION
     -- Q2 (size 15, %BRASS, EUROPE): lineitems for parts with several European
     -- suppliers, so some partsupp row has a cost above the part's minimum.
@@ -87,7 +87,7 @@ SELECT DISTINCT l_orderkey, l_linenumber FROM (
            WHERE r_name = 'EUROPE' AND p_size = 15 AND p_type LIKE '%BRASS'
            QUALIFY count(*) OVER (PARTITION BY ps_partkey) >= 2) q2
        ON l.l_partkey = q2.ps_partkey AND l.l_suppkey = q2.ps_suppkey
-     ORDER BY l.l_partkey, l.l_suppkey LIMIT 80)
+     ORDER BY l.l_partkey, l.l_suppkey, l.l_orderkey, l.l_linenumber LIMIT 80)
     UNION
     -- Q8 (INDIA, ASIA, PROMO BRUSHED BRASS)
     (SELECT l.l_orderkey, l.l_linenumber FROM src.lineitem l

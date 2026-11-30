@@ -3,19 +3,6 @@
 
 sandbox_extra_ro: []
 
-# Dataset databases are run parameters: each key names the environment variable that holds the
-# database path (unset: the dataset is unavailable to the run).
-datasets:
-  tpch_sf1: ACCEL_TPCH_DB
-  tpch_sf10: ACCEL_TPCH_SF10_DB
-  tpch_test: ACCEL_TPCH_TEST_DB
-  sec_edgar_sf3: ACCEL_SEC_EDGAR_DB
-  kestrel_sf1: ACCEL_KESTREL_DB
-  sec_edgar_test: ACCEL_SEC_EDGAR_TEST_DB
-
-# backends/<engine>/bench/: benchmark_<engine>_<bench>_aux, calibrate_<engine>_<bench>_aux_cost_model
-shared_bench_harness: [tpch]
-
 optimization:
   max_attempts_per_iteration: 5
   quick_benchmark_samples: 1
@@ -37,7 +24,6 @@ stage_max_turns:
 write_paths:
   # a query owns its whole directory: kernels, tests, benchmarks, cost models
   - accelerators/*/q*/**
-  - accelerators/sec_edgar/q*/**
   - eval/tests/test_support/**
   - pipeline/artifacts/**
 

@@ -128,8 +128,8 @@ def test_naming_functions():
 def test_tpch_workloads_are_a_template_and_the_query_table():
     engine = workload_supported_engines("tpch_q18", REPO_ROOT)[0]
     aux = load_workload("tpch_q18_aux", REPO_ROOT, engine=engine)
-    assert aux["parameters"] == [{"name": "quantity_threshold", "type": "BIGINT"}]
-    assert aux["reference_sql_path"].endswith("workloads/tpch/instances/seed_1/18.sql")
+    assert aux["parameters"] == [{"name": "quantity_threshold", "type": "BIGINT", "int": [312, 315]}]
+    assert aux["reference_sql_path"].endswith("accelerators/tpch/q18/reference.sql")
     assert aux["optimization"]["max_attempts_per_iteration"] == 8
     base = load_workload("tpch_q18", REPO_ROOT, engine=engine)
     assert "optimization" not in base and "workload_kind" not in base
@@ -140,9 +140,10 @@ def test_tpch_workloads_are_a_template_and_the_query_table():
 
 def test_datasets_are_run_parameters(monkeypatch):
     monkeypatch.delenv("ACCEL_TPCH_DB", raising=False)
-    assert "tpch_sf1" not in load_pipeline_config(repo_root=REPO_ROOT).datasets
+    assert "tpch_iteration" not in load_pipeline_config(repo_root=REPO_ROOT).datasets
     monkeypatch.setenv("ACCEL_TPCH_DB", "/data/sf1.duckdb")
-    assert load_pipeline_config(repo_root=REPO_ROOT).datasets["tpch_sf1"] == Path("/data/sf1.duckdb")
+    assert load_pipeline_config(repo_root=REPO_ROOT).datasets["tpch_iteration"] == Path("/data/sf1.duckdb")
+    assert load_workload("tpch_q3", REPO_ROOT, engine="duckdb")["dataset_db"] == "/data/sf1.duckdb"
 
 
 def test_pipeline_and_workloads_name_no_home_path():
@@ -375,9 +376,9 @@ def test_layer_rules_are_checklist_ids():
 
 
 def test_a_workload_without_a_benchmark_or_a_pack_is_a_pipeline_error(tmp_path):
-    from accel_pipeline.config import benchmark_of, load_benchmark_pack, WorkloadError
+    from accel_pipeline.config import benchmark_of, load_workload_spec, WorkloadError
 
     with pytest.raises(WorkloadError, match="names no benchmark_name"):
         benchmark_of({"workload_kind": "aux_state"})
-    with pytest.raises(WorkloadError, match="benchmark pack not found"):
-        load_benchmark_pack("nope", tmp_path)
+    with pytest.raises(WorkloadError, match="no workload definition"):
+        load_workload_spec(tmp_path, "nope")

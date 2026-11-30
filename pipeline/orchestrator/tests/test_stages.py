@@ -82,7 +82,8 @@ def test_materialize_workload_stubs_writes_missing_files(tmp_path):
 
     (repo / "workloads" / "sec_edgar").mkdir(parents=True)
     (repo / "workloads" / "sec_edgar" / "schema.sql").write_text("CREATE TABLE sub (adsh VARCHAR, fy INTEGER);\n", encoding="utf-8")
-    sql = repo / "workloads" / "sec_edgar" / "q1.sql"
+    sql = repo / "workloads" / "sec_edgar" / "queries" / "q1.sql"
+    sql.parent.mkdir()
     sql.write_text("SELECT adsh FROM sub WHERE fy = 2022\n", encoding="utf-8")
 
     workload = {
@@ -120,7 +121,7 @@ def test_materialize_registration_fills_the_engines_template_once(tmp_path, monk
     repo = tmp_path / "repo"
     files = {
         "workloads/toybench/schema.sql": "CREATE TABLE t (a INTEGER, b INTEGER);\nCREATE TABLE u (a INTEGER, c INTEGER);\n",
-        "workloads/toybench/q1.sql": "SELECT SUM(t.b) FROM t, u WHERE t.a = u.a AND u.c > $1\n",
+        "workloads/toybench/queries/q1.sql": "SELECT SUM(t.b) FROM t, u WHERE t.a = u.a AND u.c > $1\n",
         "workloads/toybench/instances/seed_1/1.sql": "SELECT SUM(t.b) FROM t, u WHERE t.a = u.a AND u.c > 5;\n",
         "backends/toyengine/api/scaffold/register.cpp.tpl":
             "{{query_number}} {{accelerator_id}} {{table_function}} {{argument_types}} {{tables}}\n{{fallback_sql}}\n",

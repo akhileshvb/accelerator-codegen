@@ -31,9 +31,9 @@ def repo(tmp_path: Path) -> Path:
     shutil.copytree(REAL_PIPELINE.parent / "workloads", tmp_path / "workloads")
     shutil.copy(FIXTURES / "engine_toydb.yaml", pipeline / "config" / "workloads")
     shutil.copytree(FIXTURES / "toydb" / "backends", tmp_path / "backends")
-    template = pipeline / "config" / "workloads" / "tpch_q_aux.template.yaml"
-    template.write_text(
-        template.read_text(encoding="utf-8").replace("engines: [duckdb, postgres, mysql]", "engines: [duckdb, postgres, mysql, toydb]"),
+    spec = tmp_path / "workloads" / "tpch" / "workload.yaml"
+    spec.write_text(
+        spec.read_text(encoding="utf-8").replace("aux: [duckdb, postgres, mysql]", "aux: [duckdb, postgres, mysql, toydb]"),
         encoding="utf-8",
     )
     return tmp_path

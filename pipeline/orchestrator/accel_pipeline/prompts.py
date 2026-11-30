@@ -1189,7 +1189,7 @@ def _open_findings(art: Path) -> list[str]:
 
 def query_digest(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> str:
     """Markdown digest of the query's accelerator, from files and logs only."""
-    bench = str(workload.get("benchmark_name") or "tpch")
+    bench = benchmark_of(workload)
     query_dir = query_dir_of(bench, query)
     art = query_artifacts_dir(pipeline_config.repo_root, query, workload=workload)
     design, declared = _design(pipeline_config, workload, query)
@@ -1209,7 +1209,7 @@ def audit_context(pipeline_config: PipelineConfig, workload: dict[str, Any], que
     """The digest plus the cumulative diff since implementation began, as one user-message block."""
     repo_root = pipeline_config.repo_root
     art = query_artifacts_dir(repo_root, query, workload=workload)
-    query_dir = query_dir_of(str(workload.get("benchmark_name") or "tpch"), query)
+    query_dir = query_dir_of(benchmark_of(workload), query)
     marker = art / IMPLEMENTATION_BASE_FILE
     base = marker.read_text(encoding="utf-8").strip() if marker.is_file() else "HEAD"
     paths = changed_files(repo_root, base, query_dir)

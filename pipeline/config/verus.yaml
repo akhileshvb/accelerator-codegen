@@ -3,12 +3,12 @@
 # (stage_providers verus_* in models.yaml).
 
 # Names (defaults derived from the benchmark and query):
-#   crate: tpch_q21_vgen          kernel crate accelerators/<bench>/q<N>/verus_kit/<crate>/crate, C ABI <crate>_verus.h
-#   accelerator_id: tpch_q21_vgen table function accel_<id>
-#   ffi_prefix: tpchq21vgen       C names <prefix>_* / <prefix>s_*
-#   query_sql: workloads/<bench>/q<N>.sql   the query with $n parameters
+#   crate: <bench>_q<N>_vgen     kernel crate accelerators/<bench>/q<N>/verus_kit/<crate>/crate, C ABI <crate>_verus.h
+#   accelerator_id: <bench>_q<N>_vgen table function accel_<id>
+#   ffi_prefix: <bench>q<N>vgen    C names <prefix>_* / <prefix>s_*
+#   query_sql: workloads/<bench>/queries/q<N>.sql   the query with $n parameters
 #   schema_sql: workloads/<bench>/schema.sql
-# test_db / bench_db: the benchmark pack's `test_dataset_key` / `dataset_key` datasets of default.yaml;
+# test_db / bench_db: the workload's `datasets: test` / `datasets: iteration` databases (workload.yaml);
 # correctness gates and optimization A/B work on per-run copies.
 # build_dir: build-release      # CMake build dir of the run's engine (default: the pipeline's)
 # lib_dir: build-verus          # kernel static libraries
@@ -19,7 +19,7 @@
 # `none` runs codex unsandboxed (approvals are bypassed either way).
 sandbox: bwrap
 # div_zero: ieee                # a zero divisor: ieee (inf / NaN) | error (undefined); default from the engine
-                                # NULL-able parameters: <query>.nullable-params next to the query SQL ($n numbers)
+                                # NULL-able parameters: `nullable: true` on the parameter in workload.yaml
 agent_retries: 2                # an agent step failing on a provider hiccup (429/5xx, dropped stream) is retried
 # Independent stages run concurrently: the spec audit with the analysis; after
 # freeze B, the obligations audit, the tests and the glue.  false: one at a time.

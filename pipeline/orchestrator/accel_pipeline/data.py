@@ -78,7 +78,7 @@ from accel_pipeline.config import (
     query_artifacts_dir,
     SuiteConfig,
 )
-from accel_pipeline.layout import suite_dir, workload_schema_sql
+from accel_pipeline.layout import suite_dir, workload_query_sql, workload_schema_sql
 
 
 SAMPLE_ROWS = 10_000_000
@@ -638,7 +638,7 @@ def catalog_sql(workload: dict[str, Any], repo: Path | None, query: int | None) 
     """The parameterised catalog text ($n placeholders) when the benchmark has one."""
     if repo is None or query is None:
         return ""
-    path = repo / "workloads" / str(workload.get("benchmark_name", "")) / f"q{query}.sql"
+    path = repo / workload_query_sql(str(workload.get("benchmark_name", "")), query)
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
@@ -750,7 +750,7 @@ def _sample(table: str, rows: int, root_rows: int, join_columns: list[str], inte
     if rows <= root_rows:
         return f"SELECT * FROM {table}"
     if not join_columns:
-        order = f" ORDER BY {', '.join(integers)}" if integers else ""
+        order = f" ORDER BY {', '.join(integers) if integers else '1'}"
         return f"SELECT * FROM {table}{order} LIMIT {root_rows}"
     stride = math.ceil(rows / root_rows)
     while any(stride % d == 0 for d in range(2, math.isqrt(stride) + 1)):
@@ -1171,7 +1171,7 @@ def suite_path(repo_root: Path, benchmark: str, query: int) -> Path:
 
 def gate_settings(pipeline_config: Any, workload: dict[str, Any], query: int) -> dict[str, Any]:
     """What the gates need to run the query's suite (the gate context's `test_suite`)."""
-    from accel_pipeline.layout import workload_query_sql, workload_schema_constraints
+    from accel_pipeline.layout import workload_schema_constraints
     from accel_pipeline.config import aux_function_name, base_function_name
 
     root, bench = pipeline_config.repo_root, benchmark_of(workload)

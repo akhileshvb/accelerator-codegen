@@ -1,0 +1,81 @@
+# SEC-EDGAR: financial-statement filings of the SEC (sub, num, tag, pre); eval/bench/sec_edgar/load_data.py makes the
+# data. The accelerators take exactly the declared arguments: no default binding at registration.
+display_name: SEC-EDGAR
+engines: [duckdb]
+default_binding: false
+
+datasets:
+  iteration: ACCEL_SEC_EDGAR_DB
+  test: ACCEL_SEC_EDGAR_TEST_DB
+
+data:
+  format: tbl
+
+# sec_edgar_sf3 holds three years of filings (2022-2024); the full archive since 2009 is ~6x that.
+# The target is SF3000-class (num ~40 billion rows), so designs keep working well past it.
+production:
+  scale: 1000
+  fixed: []
+  writes: >-
+    New filings arrive in batches: each is one sub row with its num and pre rows (same adsh), plus tag
+    rows for the filer's custom tags; a batch is about a day of filings (~0.1% of sub). An amendment is
+    a new filing (its own adsh) and marks the one it amends (sub.prevrpt = 1); a withdrawn filing is
+    deleted with its num and pre rows. Other updates and deletes are rare.
+
+fairness:
+  cardinality_constants: []
+
+aux_bench_sweep: {suites: filing_append, bench_ref_samples: 5}   # the write suite of the aux bench
+
+snapshot_paths:
+  - accelerators/sec_edgar/q{N}/duckdb/base/query.hpp
+  - accelerators/sec_edgar/q{N}/duckdb/base/fused.hpp
+  - accelerators/sec_edgar/q{N}/duckdb/base/single-threaded/kernel.cpp
+  - accelerators/sec_edgar/q{N}/duckdb/base/single-threaded/package.cpp
+  - accelerators/sec_edgar/q{N}/duckdb/base/single-threaded/fused_scan.cpp
+
+schema_reference: schema_reference.md
+test_template: templates/test_template.cpp
+benchmark_template: templates/benchmark_template.cpp
+
+domains:
+  uom: ["USD", "shares", "pure", "CAD", "CNY", "EUR"]
+  statements: ["BS", "IS", "CF", "EQ", "CI"]
+  sic_division_high: {100: 999, 1000: 1499, 1500: 1799, 2000: 3999, 4000: 4999, 5000: 5199, 5200: 5999, 6000: 6799, 7000: 8999, 9000: 9999}
+
+queries:
+  1:
+    parameters: []
+  2:
+    parameters:
+      - {name: fy, type: BIGINT, choice: [2021, 2022, 2023, 2024], default: 2022}
+      - {name: uom, type: VARCHAR, choice: uom, default: "pure"}
+    aux:
+      aux_bench_sweep: {suites: value_append}
+  3:
+    parameters:
+      - {name: fy, type: BIGINT, choice: [2021, 2022, 2023, 2024], default: 2022}
+      - {name: uom, type: VARCHAR, choice: uom, default: "USD"}
+    aux:
+      aux_bench_sweep: {suites: value_append}
+  4:
+    parameters:
+      - {name: sic_lo, type: INTEGER, choice: [100, 1000, 1500, 2000, 4000, 5000, 5200, 6000, 7000, 9000], default: 4000}
+      - {name: sic_hi, type: INTEGER, derived: {from: sic_lo, map: sic_division_high}, default: 4999}
+      - {name: stmt, type: VARCHAR, choice: statements, default: "EQ"}
+      - {name: uom, type: VARCHAR, choice: uom, default: "USD"}
+    aux:
+      aux_bench_sweep: {suites: value_append}
+  6:
+    parameters:
+      - {name: fy, type: BIGINT, choice: [2021, 2022, 2023, 2024], default: 2023}
+      - {name: stmt, type: VARCHAR, choice: statements, default: "IS"}
+      - {name: uom, type: VARCHAR, choice: uom, default: "USD"}
+    aux:
+      aux_bench_sweep: {suites: value_append}
+  24:
+    parameters:
+      - {name: year, type: BIGINT, choice: [2019, 2020, 2021, 2022, 2023, 2024], default: 2023}
+      - {name: uom, type: VARCHAR, choice: uom, default: "USD"}
+    aux:
+      aux_bench_sweep: {suites: value_append}
