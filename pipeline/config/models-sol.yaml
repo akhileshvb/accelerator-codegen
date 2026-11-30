@@ -1,0 +1,91 @@
+# The demo setting: Sol builds and reviews, Luna writes tests (accel run ... --models pipeline/config/models-sol.yaml).
+# Requires: Codex CLI on PATH and OPENROUTER_API_KEY.
+api_key_env: OPENROUTER_API_KEY
+
+codex_bin: codex
+# The presets' real window (~1M on OpenRouter); compact at 600k instead of Codex's ~300k default.
+codex_model_context_window: 1000000
+codex_auto_compact_tokens: 600000
+codex_compact_prompt_file: pipeline/prompts/shared/compact_prompt.md
+
+stage_providers:
+  analysis: codex_exec
+  analysis_critic: codex_exec
+  test_suite: codex_exec
+  host_bootstrap: codex_exec
+  implementation: codex_exec
+  validation: codex_exec
+  optimization: codex_exec
+  optimization_unified: codex_exec
+  optimization_unified_hypothesis: codex_exec
+  optimization_unified_patch: codex_exec
+  optimization_worker: codex_exec
+  optimization_fix: codex_exec
+  crash_debug: codex_exec
+  advisor: codex_exec   # forks the agent's session (accel_pipeline.repair)
+  audit: codex_exec
+  architecture_audit: codex_exec
+  # Cheap per-layer critic (cheap_code via Codex exec + OpenRouter).
+  layer_critique: codex_exec
+  # Verus accelerator pipeline (--mode verus): every agent step on codex exec.
+  verus_spec_audit: codex_exec
+  verus_analysis: codex_exec
+  verus_critic: codex_exec
+  verus_obligations_audit: codex_exec
+  verus_tests: codex_exec
+  verus_glue: codex_exec
+  verus_glue_audit: codex_exec
+  verus_kernel: codex_exec
+  verus_kernel_fix: codex_exec
+  verus_kernel_proofs: codex_exec
+  verus_kernel_advisor: codex_exec
+  verus_opt_worker: codex_exec
+  verus_audit: codex_exec
+
+# Reasoning effort per stage (codex model_reasoning_effort: minimal | low | medium | high);
+# unset stages use the model's default.  Reviews run Sonnet 5 at `low` (the critic at `medium`): their material is
+# inlined in the prompt, and they answer one question each.
+stage_reasoning_effort:
+  verus_spec_audit: low
+  verus_critic: medium   # judges scale (SF3000 estimates) before hours of kernel work
+  verus_obligations_audit: low
+  verus_glue_audit: low
+  verus_audit: low
+
+presets:
+  sol: openai/gpt-6.1-sol
+  luna: openai/gpt-6-luna-pro
+  cheap: openai/gpt-6-luna
+  review: anthropic/claude-sonnet-5   # Verus reviews: a different family from the builders
+
+stages:
+  analysis: sol
+  analysis_critic: sol
+  test_suite: luna
+  host_bootstrap: sol
+  implementation: sol
+  validation: sol
+  optimization: sol
+  optimization_unified: sol
+  optimization_unified_hypothesis: sol
+  optimization_unified_patch: sol
+  optimization_worker: sol
+  optimization_fix: sol
+  crash_debug: sol
+  advisor: sol
+  audit: sol
+  architecture_audit: sol
+  layer_critique: cheap
+  verus_spec_audit: review
+  verus_analysis: sol
+  verus_critic: review
+  verus_obligations_audit: review
+  verus_tests: luna
+  verus_glue: luna
+  verus_glue_audit: review
+  verus_kernel: sol
+  verus_kernel_proofs: sol
+  verus_kernel_fix: sol
+  verus_kernel_advisor: sol
+  verus_opt_worker: luna
+  verus_audit: review
