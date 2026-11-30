@@ -32,8 +32,7 @@ free_port() {
 load_env() { set -a; source "${ENV_FILE}"; set +a; }
 
 cmd_info() {
-  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "mounts": {"ro": [], "rw": []}, "docker": true}
-'
+  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "mounts": {"ro": [], "rw": []}, "docker": true}\n'
 }
 
 # The instance's database (empty until `load`): `build` registers the extension in it.
