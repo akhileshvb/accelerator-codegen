@@ -79,3 +79,5 @@ def models(cfg, model_config) -> list[str]:
 
 
 CHECKS: dict[str, Callable[[VerusContext], list[str]]] = {"toolchain": toolchain, "runner": runner, "inputs": inputs, "agents": agents}
+
+EXECUTING_CHECKS = ("agents",)  # they start sandboxes: a dry run skips them

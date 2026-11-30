@@ -52,7 +52,7 @@ from accel_pipeline.agent import StageRunRequest, create_agent_backend
 from accel_pipeline.config import make_model_id, read_json
 from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage, usage_table
 from accel_pipeline.verus import STAGES, actions
-from accel_pipeline.verus.checks import CHECKS
+from accel_pipeline.verus.checks import CHECKS, EXECUTING_CHECKS
 from accel_pipeline.verus.context import (
     Draw,
     IGNORED_WORKLOAD_FIELDS,
@@ -399,12 +399,14 @@ def preflight(r: Run) -> None:
     problems = []
     if not r.dry_run:
         Path(ctx.build_dir).resolve().mkdir(parents=True, exist_ok=True)  # the tree's build-release links to build/
-        for name, check in CHECKS.items():
-            started = time.monotonic()
-            problems += check(ctx)
-            r.note(f"preflight {name}: {'ok' if not problems else 'FAILED'} ({time.monotonic() - started:.1f}s)")
-            if problems:
-                break
+    for name, check in CHECKS.items():
+        if r.dry_run and name in EXECUTING_CHECKS:
+            continue
+        started = time.monotonic()
+        problems += check(ctx)
+        r.note(f"preflight {name}: {'ok' if not problems else 'FAILED'} ({time.monotonic() - started:.1f}s)")
+        if problems:
+            break
     if not problems and not r.dry_run:
         built = actions.ensure_runner(ctx)  # the agents' SQL tool runs it from the first stage
         if not built["ok"]:
@@ -414,7 +416,7 @@ def preflight(r: Run) -> None:
                 actions.drop_db(actions.db_copy(ctx, "test", "preflight_keys"))
             except RuntimeError as exc:
                 problems.append(str(exc))
-    if problems and not r.dry_run:
+    if problems:
         raise PipelineStop("preflight: " + "; ".join(problems))
     ignored = [k for k in IGNORED_WORKLOAD_FIELDS if r.workload.get(k)]
     if ignored:
