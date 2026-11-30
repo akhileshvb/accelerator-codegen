@@ -35,6 +35,22 @@ def _attempt(n: int, *, target: str = "kernel::f", axis: str = "read", accepted:
     return Attempt(n, target, axis, structural, accepted, gain, "accepted" if accepted else "rejected")
 
 
+def test_the_analysis_is_revised_with_json_patch_not_restated(tmp_path, monkeypatch) -> None:
+    from accel_pipeline.verus import actions
+
+    ctx = _ctx(tmp_path)
+    path = Path(ctx.workspace) / "analysis" / "analysis.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"aux_state": "old", "maintenance": {"orders": "old", "customer": "kept"}}))
+    monkeypatch.setattr(actions, "_ctx", lambda: ctx)
+    ops = [{"op": "replace", "path": "/maintenance/orders", "value": "new"}]
+    assert json.loads(TOOLS["verus_update_analysis"](ops))["applied"]
+    assert json.loads(path.read_text()) == {"aux_state": "old", "maintenance": {"orders": "new", "customer": "kept"}}
+    bad = json.loads(TOOLS["verus_update_analysis"]([{"op": "replace", "path": "/nowhere/x", "value": 1}]))
+    assert not bad["applied"] and json.loads(path.read_text())["maintenance"]["orders"] == "new"
+    assert "verus_update_analysis" in actions.enabled_tools("verus_analysis")
+
+
 # ---- stopping ----
 
 def test_budget_always_stops() -> None:
