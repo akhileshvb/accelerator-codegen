@@ -9,6 +9,17 @@
 -- backend-local PostgresMutationCapture. Keeping trigger creation generated
 -- avoids hard-coding table OIDs or query-specific column layouts here.
 
+-- The SQL-visible functions are exactly those the loaded module carries: drop what an earlier build registered
+-- (a query's declining scaffold, a function the module no longer has).
+DO $$
+DECLARE stale record;
+BEGIN
+  FOR stale IN SELECT oid::regprocedure AS signature FROM pg_proc
+               WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'accel\_%' LOOP
+    EXECUTE 'DROP FUNCTION ' || stale.signature || ' CASCADE';
+  END LOOP;
+END $$;
+
 DROP FUNCTION IF EXISTS accel_aux_capture_transition CASCADE;
 CREATE FUNCTION accel_aux_capture_transition()
 RETURNS trigger
