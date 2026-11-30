@@ -392,7 +392,7 @@
   "symbol": 1
  },
  "scripts/bootstrap.sh": {
-  "engine": 10
+  "engine": 11
  },
  "scripts/calibrate_rf_cost_models.py": {
   "engine": 4,
@@ -420,9 +420,6 @@
  },
  "scripts/create_sec_edgar_test_db.py": {
   "engine": 13
- },
- "scripts/create_tpch_test_db.py": {
-  "engine": 9
  },
  "scripts/gen_tpch_refresh_sets.sh": {
   "engine": 4
@@ -485,7 +482,7 @@
   "engine": 25
  },
  "scripts/setup_tpch_test_db.sh": {
-  "engine": 5
+  "engine": 6
  },
  "scripts/summarize_shared_interface_sweep.py": {
   "engine": 3,

@@ -725,6 +725,25 @@ def test_database(probe: Probe) -> list[str]:
     return [f"test database {d} holds no tables" for d in (cuts.subset, cuts.tiny) if not any(Path(d).glob("*.tbl"))]
 
 
+def database_files(probe: Probe) -> list[str]:
+    """The dataset database files are in the format the engine reads (the `info` verb's db_file: magic and storage
+    version): a file written by another library version fails late, in a gate that opens it."""
+    info = host_info(probe.cfg.repo_root, probe.cfg.engine_name, Path(probe.cfg.build_dir)) if probe.cfg.engine_name else None
+    spec = (info or {}).get("db_file")
+    problems = []
+    for key, path in probe.cfg.datasets.items():
+        if not spec or not path.is_file():
+            continue
+        head = path.read_bytes()[:16]
+        if head[8:12] != spec["magic"].encode():
+            continue
+        version = int.from_bytes(head[12:16], "little")
+        if version not in spec["versions"]:
+            problems.append(f"{key} ({path}) has storage version {version}, the engine reads {spec['versions']}: it was written by "
+                            "another library; recreate it with the engine's own binary (FORCE=1 scripts/bootstrap.sh)")
+    return problems
+
+
 PLACEHOLDER = re.compile(r"\$(\d+)")
 
 
@@ -816,6 +835,7 @@ CHECKS: dict[str, Check] = {
     "mcp_server": mcp_server,
     "gate_writers": gate_writers,
     "workload": workload,
+    "database_files": database_files,
     "test_database": test_database,
     "tsan_build": tsan_build,
     "prompts": prompts,

@@ -9,7 +9,7 @@
 //
 //   ACCEL_TPCH_DB            TPC-H SF1 (or whatever scale the caller points at)
 //   ACCEL_TPCH_SF10_DB       TPC-H SF10
-//   ACCEL_TPCH_TEST_DB       small TPC-H subset (scripts/create_tpch_test_db.py)
+//   ACCEL_TPCH_TEST_DB       small TPC-H subset (scripts/setup_tpch_test_db.sh)
 //   ACCEL_SEC_EDGAR_DB       SEC-EDGAR benchmark database
 //   ACCEL_SEC_EDGAR_TEST_DB  small SEC-EDGAR subset (scripts/create_sec_edgar_test_db.py)
 //   ACCEL_DUCKDB_ROOT        data directory for the defaults above

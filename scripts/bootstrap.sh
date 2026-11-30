@@ -86,7 +86,7 @@ fi
 echo "ok: ${TBL_DIR}"
 
 step "test database"
-TPCH_SOURCE_DB="${SF_DB}" TPCH_TEST_DB="${TEST_DB}" SEC_EDGAR_PYTHON="${VENV}/bin/python" "${ROOT}/scripts/setup_tpch_test_db.sh" | tail -2
+DUCKDB_BIN="${CLI}" TPCH_SOURCE_DB="${SF_DB}" TPCH_TEST_DB="${TEST_DB}" "${ROOT}/scripts/setup_tpch_test_db.sh"
 
 if [[ ${BUILD} == 1 ]]; then
   step "build for ${ENGINE}"
