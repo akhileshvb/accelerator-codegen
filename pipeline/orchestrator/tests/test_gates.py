@@ -1396,3 +1396,31 @@ def test_a_background_gate_that_died_says_why_and_shows_no_stale_phase(tmp_path,
                                                                      "started_at": 0}))
     status = gates.background_status(None, {}, 3, "aux_correctness")
     assert status == {"gate": "aux_correctness", "status": "died", "reason": gates.BACKGROUND_DIED}
+
+
+def test_the_implementation_exit_sweeps_with_fewer_repeats_and_is_not_an_acceptance_pass(config, monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_script(script, query, cwd, env, **kw):
+        seen.update(env)
+        return subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(gates, "_run_gate_script", fake_script)
+    monkeypatch.setattr(gates, "ensure_cut_datasets", lambda *a: cuts())
+    monkeypatch.setattr(gates, "ensure_build_dir", lambda *a, **k: None)
+    monkeypatch.setattr(gates, "write_gate_context", lambda *a, **k: tmp_path / "ctx.json")
+    (tmp_path / "ctx.json").write_text("{}")
+    monkeypatch.setattr(gates, "inject_host_runtime_into_gate_env", lambda *a, **k: None)
+    recorded = []
+    monkeypatch.setattr(gates, "record_pass", lambda *a, **k: recorded.append(k["change_kind"]))
+    monkeypatch.setattr(gates, "current_stamp", lambda *a, **k: "stamp")
+    monkeypatch.setattr(gates, "_gate_outputs", lambda *a: [])
+    gates_dir = config.repo_root / "gates"
+    gates_dir.mkdir()
+    (gates_dir / gates.GATE_SCRIPTS["aux_exit"]).touch()
+    config.gates_dir = gates_dir
+    config.worker_id, config.engine_name = "", ""
+    for kind in ("implementation", "audit"):
+        seen.clear()
+        gates.run_gate(config, "aux_exit", 6, WORKLOAD, change_kind=kind)
+        assert ("ACCEL_BENCH_REPEATS" in seen) == (kind == "implementation")
+    assert recorded == [gates.ITERATION_TIER, "audit"]  # the light pass cannot stand for the audit's

@@ -75,6 +75,7 @@ from accel_pipeline.prompts import (
     IMPLEMENTATION_BASE_FILE,
     numbered,
     record_implementation_base,
+    CRITIC_NOTES_FILE,
     render_prompt,
     save_rendered_prompt,
     snapshot,
@@ -420,13 +421,13 @@ def _ensure_dataset(pipeline_config: PipelineConfig, workload_name: str) -> None
         print(f"[pipeline] data tools unavailable: {problem}", file=sys.stderr, flush=True)
 
 
-REVISION_MESSAGE = """An independent critic reviewed your analysis and asks for a revision:
+REVISION_MESSAGE = """An independent critic reviewed your analysis and found these blocking failures:
 
 {critique}
 
-Address every failed check and, if its alternative measured better, simulate it yourself and adopt it or show
-with a measured count why yours is better. Edit only what the critique touches with update_analysis (JSON Patch
-operations on analysis.json; it validates after applying) rather than regenerating the file, then stop."""
+Fix each one: change only the parts of the design it names, with update_analysis (JSON Patch operations on
+analysis.json; it validates after applying), and keep everything else as it is. Do not redesign unless a failure
+shows the selected design itself is wrong; do not start new explorations. Then stop."""
 
 
 VALIDATION_REPAIR_ROUNDS = 2
@@ -487,10 +488,28 @@ def validate_with_repair(pipeline_config, model_config, workload_name, query, mo
                     VALIDATION_MESSAGE.format(error=exc))
 
 
+def blocking_failures(critique: dict[str, Any]) -> list[dict[str, Any]]:
+    """The failed checks that send the analysis back: any not marked `"blocking": false`."""
+    return [c for c in critique.get("checks") or []
+            if isinstance(c, dict) and c.get("ok") is False and c.get("blocking") is not False]
+
+
 def _asks_revision(critique: dict[str, Any]) -> bool:
-    failed = [c for c in critique.get("checks") or [] if isinstance(c, dict) and c.get("ok") is False]
-    better = bool((critique.get("alternative") or {}).get("better"))
-    return critique.get("verdict") == "revise" or bool(failed) or better
+    return bool(blocking_failures(critique))
+
+
+def critic_notes(critique: dict[str, Any]) -> str:
+    """What the critic found that does not block the design (non-blocking failures, a better alternative), for the implementer."""
+    lines = [f"- {c.get('id')}: {c.get('case', '')} Suggested: {c.get('suggestion', '')}".strip()
+             for c in critique.get("checks") or []
+             if isinstance(c, dict) and c.get("ok") is False and c.get("blocking") is False]
+    alternative = critique.get("alternative") or {}
+    if alternative.get("better"):
+        lines.append(f"- A better alternative (measured: {alternative.get('measured_units', 'see units_probe')}): "
+                     f"{alternative.get('description', '')}")
+    if critique.get("memory"):
+        lines.append(f"- Memory: {critique['memory']}")
+    return "\n".join(lines)
 
 
 def _critique(pipeline_config, model_config, workload_name, query, analysis_path: Path,
@@ -566,12 +585,18 @@ def run_analysis(
                              analysis_path, allow_poor)
 
     validated()
+    critique = None
     for round_ in range(max(0, int(workload.get("analysis_critique_max_rounds", 1)))):
         critique = _critique(pipeline_config, model_config, workload_name, query, analysis_path, model_overrides, round_)
         if critique is None or not _asks_revision(critique):
             break
-        revise(REVISION_MESSAGE.format(critique=json.dumps(critique, indent=2)))
+        revise(REVISION_MESSAGE.format(critique=json.dumps(
+            {"blocking_failures": blocking_failures(critique), "estimates": critique.get("estimates")}, indent=2)))
         validated()
+    if critique is not None:
+        notes_path = analysis_path.parent / CRITIC_NOTES_FILE
+        notes = critic_notes(critique)
+        notes_path.write_text(notes + "\n", encoding="utf-8") if notes else notes_path.unlink(missing_ok=True)
 
     analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
     ratio = analysis["correctness_facts"]["state_design"].get("read_work_ratio")

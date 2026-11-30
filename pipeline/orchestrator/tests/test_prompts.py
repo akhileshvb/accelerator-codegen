@@ -459,3 +459,13 @@ def test_the_implementation_bootstrap_points_at_an_existing_sibling_query_of_any
         (tmp_path / rel / "toyengine").rename(tmp_path / rel / "gone")
     text = build_implementation_bootstrap(tmp_path, workload, 5, {}, cost_model_config="cfg.json")
     assert "`accelerators/other/q9/layout.hpp`" in text and "`accelerators/other/q9/bench/benchmark_q9.cpp`" in text
+
+
+def test_the_critics_notes_reach_the_implementation_prompt_only_when_there_are_some(tmp_path):
+    from accel_pipeline import prompts
+
+    analysis = tmp_path / "analysis.json"
+    assert prompts._critic_notes_section(analysis) == ""
+    (tmp_path / prompts.CRITIC_NOTES_FILE).write_text("- S2: 8-byte count\n")
+    section = prompts._critic_notes_section(analysis)
+    assert "S2: 8-byte count" in section and "did not block" in section

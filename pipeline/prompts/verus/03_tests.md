@@ -19,7 +19,8 @@ enforces the schema's NOT NULL constraints on the test databases, so such a
 write fails validation.
 
 Read `query/` (the application's writes are `production.writes` in
-`workload.json`), `spec/gen_spec.rs` and `inputs/q.inputs`. Explore the test
+`workload.json`) and `spec/gen_spec.rs`; you write them from the query and the data alone, not from any
+design. Explore the test
 database with `verus_sql` (`iteration=true`: the iteration dataset, where the
 benchmarks run). Write in `tests/`:
 

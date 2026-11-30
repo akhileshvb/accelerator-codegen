@@ -51,6 +51,23 @@ def test_the_analysis_is_revised_with_json_patch_not_restated(tmp_path, monkeypa
     assert "verus_update_analysis" in actions.enabled_tools("verus_analysis")
 
 
+def test_only_blocking_failures_send_the_analysis_back_and_the_rest_become_notes(tmp_path) -> None:
+    from accel_pipeline.verus import stages
+
+    ctx = _ctx(tmp_path)
+    (Path(ctx.workspace) / "analysis").mkdir()
+    review = {"verdict": "revise", "checks": [
+        {"id": "C2", "ok": False, "blocking": True, "case": "a write rescans a table"},
+        {"id": "C3", "ok": False, "blocking": False, "case": "5% over the byte budget"},
+        {"id": "C4", "ok": False, "case": "no flag: blocking"}, {"id": "C1", "ok": True}]}
+    assert [c["id"] for c in stages._failed_checks(review)] == ["C2", "C4"]
+    stages._write_critic_notes(ctx, review, left=[])
+    notes = (Path(ctx.workspace) / "analysis" / "critic_notes.md").read_text()
+    assert "C3: 5% over the byte budget" in notes and "C2" not in notes
+    stages._write_critic_notes(ctx, {"checks": [{"id": "C1", "ok": True}]}, left=[])
+    assert not (Path(ctx.workspace) / "analysis" / "critic_notes.md").exists()
+
+
 # ---- stopping ----
 
 def test_budget_always_stops() -> None:
@@ -229,6 +246,26 @@ def test_parallel_jobs_overlap_and_failures_stop_the_run(tmp_path: Path) -> None
     with pytest.raises(stages.PipelineStop, match="obligations are wrong"):
         run.parallel({"audit": bad, "tests": slow("tests")})
     assert seen == ["tests"]  # the other job still finished before the stop
+
+
+def test_the_tests_are_written_while_the_analysis_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from accel_pipeline.verus import actions, stages
+
+    ctx = _ctx(tmp_path)
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    state = stages.VerusState()
+    run = stages.Run(ctx, state, {}, None, None, {}, False)
+    seen = []
+    monkeypatch.setattr(actions, "freeze_spec", lambda c: {"ok": True})
+    monkeypatch.setattr(stages, "_spec_audit_key", lambda c: "key")
+    monkeypatch.setattr(stages, "_reused_spec_audit", lambda c, key: {"verdict": "ok"})
+    monkeypatch.setattr(stages, "_analysis", lambda r: seen.append("analysis"))
+    monkeypatch.setattr(stages, "_tests", lambda r: seen.append("tests"))
+    stages.spec(run)
+    assert sorted(seen) == ["analysis", "tests"] and set(state.done) == {"analysis", "tests"} and run.tests_settled.is_set()
+    seen.clear()
+    stages.spec(run)  # a resume skips what finished
+    assert seen == []
 
 
 def test_mcp_registration_serves_every_tool_with_its_own_parameters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

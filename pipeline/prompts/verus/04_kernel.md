@@ -2,7 +2,8 @@
 
 Implement the kernel in `crate/src` against the frozen obligations
 (`crate/src/gen_obligations.rs`), following the design in
-`analysis/analysis.json`. Read `contracts/verus_kernel.md`,
+`analysis/analysis.json` (if `analysis/critic_notes.md` exists, it lists gaps the critic found that did not block
+the design: close them in the kernel where you can). Read `contracts/verus_kernel.md`,
 `contracts/trusted_base.md`, `contracts/scale_principles.md`, the playbook,
 and the libraries in `ref/` and `prooflib/`.
 

@@ -37,6 +37,8 @@ The frozen test suite (`tests/workload/`) is the acceptance. Never edit it; a te
 
 Full analysis: `{{full_analysis_path}}` (re-read the part you are implementing) · Workload SQL: `{{reference_sql_path}}`
 
+{{critic_notes}}
+
 {{implementation_bootstrap}}
 
 ## Wiring

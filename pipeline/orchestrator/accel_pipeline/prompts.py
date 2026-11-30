@@ -202,6 +202,7 @@ def _shared_keys(cfg: PipelineConfig, workload: dict[str, Any], query: int, stag
         else "pipeline/artifacts/engines/host_bootstrap",
         "analysis_artifact_path": analysis_artifact,
         "full_analysis_path": str(analysis_path.relative_to(repo)) if analysis_path.is_file() else analysis_artifact,
+        "critic_notes": _critic_notes_section(analysis_path),
         "schema_reference_section": _schema_reference_section(workload, repo),
         "benchmark_notes": _benchmark_notes(workload, paths),
         "audit_gate_suffix": "".join(f" and `{g}`" for g in _audit_gates(workload) if g != "fairness"),
@@ -704,6 +705,17 @@ def format_predicate_bootstrap_section(sql: str, sql_path: str = "") -> str:
         lines.append(f"- {item}")
     lines.append("")
     return "\n".join(lines)
+
+
+CRITIC_NOTES_FILE = "analysis_critic_notes.md"  # the critic's non-blocking findings, read by the implementation
+
+
+def _critic_notes_section(analysis_path: Path) -> str:
+    """The critic's non-blocking findings on the analysis (stages.CRITIC_NOTES_FILE), or nothing."""
+    notes = read_text(analysis_path.parent / CRITIC_NOTES_FILE).strip()
+    return ("## The critic's notes on this design\n\nThe design was accepted. These are gaps the critic found that did not "
+            "block it: close them in the code where you can (a better layout, a tighter bound, a primitive to publish), "
+            f"or leave them for the optimizer.\n\n{notes}\n") if notes else ""
 
 
 def read_text(path: Path, default: str = "") -> str:

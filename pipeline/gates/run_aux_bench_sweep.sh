@@ -104,7 +104,7 @@ DRAWS=()
 ALL_FREQS=()
 REPEATS=1
 if [[ "${CHANGE_KIND}" != "optimization" ]]; then
-  REPEATS="$(python3 -c "import json,sys; print(json.loads(sys.argv[1]).get('test_suite', {}).get('config', {}).get('bench_repeats', 1))" "${CTX}")"
+  REPEATS="${ACCEL_BENCH_REPEATS:-$(python3 -c "import json,sys; print(json.loads(sys.argv[1]).get('test_suite', {}).get('config', {}).get('bench_repeats', 1))" "${CTX}")}"
 fi
 IFS=',' read -r -a SUITE_LIST <<< "${ACCEL_AUX_BENCH_SUITES}"
 unset "ACCEL_Q${QUERY}_WRITE_FREQUENCY_PCT"   # the point is the CLI argument (query_host_bootstrap.md)

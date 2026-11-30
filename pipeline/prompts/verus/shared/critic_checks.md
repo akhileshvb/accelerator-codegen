@@ -81,3 +81,13 @@ estimate breaks the check.
   the build does per-row work over many levels or keys (fan out per key
   after aggregating, not per row) or keeps a temporary per row of the
   largest table beyond the state.
+
+**Blocking or not.** Every failed check carries `"blocking": true` or `false`. Only blocking failures send the
+analysis back for a revision, which costs a full pass; the others are handed to the kernel agent as notes.
+A failure is **blocking** when the design as written is wrong (an answer or a maintenance step that is
+incorrect for a concrete write or parameter value), infeasible (it needs a structure or facility that does not
+exist and cannot be proved or built here), or does not scale (a read or write whose work grows with a table where the
+answer or the change does not, or a state or build peak beyond about twice the budget). A constant-factor gap
+(a read at 1-3% of the base scan instead of under 1%, a byte overhead of a few percent over the budget, a
+layout that could be tighter) that the kernel agent can close locally is **not blocking**. When in doubt it is not blocking.
+
