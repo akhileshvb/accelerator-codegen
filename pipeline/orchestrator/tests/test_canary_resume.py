@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "smoke"))
 import canary  # noqa: E402
+from accel_pipeline import cli  # noqa: E402
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -41,3 +42,9 @@ def test_resume_takes_the_pipelines_files_from_the_base_and_keeps_the_runs_own(t
     assert (tree / "pipeline/log.jsonl").read_text() == "the run's record"
     assert (tree / "pipeline/artifacts/state.json").exists()
     assert (tree / "accelerators/prims/p.hpp").read_text() == "published prim" and (tree / "accelerators/q/m.cpp").exists()
+
+
+def test_the_model_probe_is_a_command_the_cli_parses(tmp_path):
+    module, *argv = canary.probe_args("tpch_q3_aux", 3, "duckdb", tmp_path / "models.yaml")
+    args = cli.build_parser().parse_args(argv)
+    assert module == "accel_pipeline.cli" and args.func is cli.cmd_check and args.models and args.only == ["live_models"]

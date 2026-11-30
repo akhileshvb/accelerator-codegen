@@ -35,6 +35,12 @@ STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/stat
 CANARY_HOME = Path(os.environ.get("ACCEL_CANARY_HOME") or STATE_HOME / "canary")
 
 
+def probe_args(workload: str, query: int, engine: str, models: Path) -> list[str]:
+    """`accel check --models` on the live models only: each must complete one tool-calling turn."""
+    return ["accel_pipeline.cli", "check", workload, "--query", str(query), "--engine", engine,
+            "--models-config", str(models), "--models", "--only", "live_models"]
+
+
 def api_key() -> str:
     if key := os.environ.get("OPENROUTER_API_KEY"):
         return key
@@ -146,9 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[canary] {work}: tail -f {work / 'pipeline.log'}", flush=True)
 
     if args.probe_models and not args.resume:
-        probe = smoke.launch(tree, work, env, ["accel_pipeline.cli", "--workload", args.workload, "--query", str(query),
-                                               "--engine", args.engine, "--models-config", str(models), "--config", str(config),
-                                               "--models", "--only", "live_models"], data=(inputs,), log_name="models_probe.log")
+        probe = smoke.launch(tree, work, env, probe_args(args.workload, query, args.engine, models),
+                             data=(inputs,), log_name="models_probe.log")
         if run_to_end(probe, work / "models_probe.log", 1800):
             print((work / "models_probe.log").read_text()[-3000:])
             return 1
