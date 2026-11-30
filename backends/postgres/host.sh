@@ -166,7 +166,21 @@ in_container() { # binary args...
     "${NAME}" "${binary}" "$@"
 }
 
+# The run's thread caps are the server's settings, which take effect for workers that start after the reload: a cap the
+# run does not set goes back to the default. Runs side by side on one instance share them.
+apply_thread_caps() {
+  local pair var setting flags=()
+  for pair in ACCEL_AUX_THREADS:threads ACCEL_AUX_READ_THREADS:read_threads ACCEL_AUX_BUILD_THREADS:build_threads \
+    ACCEL_AUX_MAINT_THREADS:maint_threads; do
+    var="${pair%%:*}" setting="accel.${pair#*:}"
+    if [[ -n "${!var:-}" ]]; then flags+=(-c "ALTER SYSTEM SET ${setting} = ${!var}"); else flags+=(-c "ALTER SYSTEM RESET ${setting}"); fi
+  done
+  psql_in -d postgres "${flags[@]}" -c "SELECT pg_reload_conf()" >/dev/null
+  sleep 0.3
+}
+
 cmd_run() { # target|command [args...]: a built binary, else a PATH command (e.g. ctest), in the container
+  apply_thread_caps
   in_container "$@"
 }
 
