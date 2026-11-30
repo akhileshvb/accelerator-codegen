@@ -46,6 +46,7 @@ def test_resume_takes_the_pipelines_files_from_the_base_and_keeps_the_runs_own(t
 
 def test_the_model_probe_is_a_command_the_cli_parses(tmp_path):
     """The probe's arguments reach `accel check`: it fails on the absent models file, not on its command line."""
-    proc = subprocess.run([sys.executable, "-m", *canary.probe_args("tpch_q3_aux", 3, "toydb", tmp_path / "absent.yaml")],
+    engine = next(p.parent.name for p in sorted(Path(__file__).parents[3].glob("backends/*/host.sh")))
+    proc = subprocess.run([sys.executable, "-m", *canary.probe_args("tpch_q3_aux", 3, engine, tmp_path / "absent.yaml")],
                           capture_output=True, text=True, cwd=Path(__file__).parents[1], env={**os.environ, "OPENROUTER_API_KEY": "x"})
     assert "usage:" not in proc.stderr and "absent.yaml" in proc.stderr, proc.stderr[-2000:]
