@@ -536,19 +536,32 @@ def _analysis(r: Run) -> None:
         res = r.agent("verus_critic", "02b_critic.md", "Review the analysis; write analysis/critique.json.")
         crit = agent_json(ctx.ws / "analysis" / "critique.json", res)
         failed = _failed_checks(crit)
-        if (crit.get("verdict") == "accept" and not failed) or round_ == revisions:
+        _write_critic_notes(ctx, crit, left=failed if round_ == revisions else [])
+        if not failed or round_ == revisions:
             r.note(f"analysis accepted after {round_ + 1} round(s) (critic: {crit.get('verdict', '?')}"
-                   + (f"; failed checks left: {[c.get('id') for c in failed]}" if failed else "") + ")")
+                   + (f"; blocking checks left: {[c.get('id') for c in failed]}" if failed else "") + ")")
             return
-        feedback = "The critic asks for a revision:\n" + json.dumps(failed or crit.get("objections") or crit, indent=2)
+        feedback = ("The critic found blocking failures. Fix each one by editing only the parts of the design it names "
+                    "(verus_update_analysis, and inputs/q.inputs if they change); keep the rest. Do not redesign unless a "
+                    "failure shows the selected design itself is wrong, and start no new explorations:\n"
+                    + json.dumps(failed, indent=2))
         if crit.get("estimates"):
             feedback += "\nIts production-scale estimates of your design:\n" + json.dumps(crit["estimates"], indent=2)
     raise PipelineStop(f"analysis: inputs still refused after {revisions + 1} rounds: {feedback[:2000]}")
 
 
 def _failed_checks(review: dict[str, Any]) -> list[dict[str, Any]]:
-    """A checklist review's failed checks (any one rejects, whatever its overall verdict says)."""
-    return [c for c in (review.get("checks") or []) if isinstance(c, dict) and c.get("ok") is False]
+    """A checklist review's blocking failures: failed checks not marked `"blocking": false` (whatever the verdict says)."""
+    return [c for c in (review.get("checks") or []) if isinstance(c, dict) and c.get("ok") is False and c.get("blocking") is not False]
+
+
+def _write_critic_notes(ctx: VerusContext, review: dict[str, Any], left: list[dict[str, Any]]) -> None:
+    """analysis/critic_notes.md: what the critic found that did not send the design back (non-blocking failures, and
+    blocking ones still open after the last revision), for the kernel agent."""
+    notes = [c for c in (review.get("checks") or []) if isinstance(c, dict) and c.get("ok") is False and c not in _failed_checks(review)]
+    lines = [f"- {c.get('id')}: {c.get('case', '')} Suggested: {c.get('suggestion', '')}" for c in [*notes, *left]]
+    path = ctx.ws / "analysis" / "critic_notes.md"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8") if lines else path.unlink(missing_ok=True)
 
 
 def freeze(r: Run) -> None:

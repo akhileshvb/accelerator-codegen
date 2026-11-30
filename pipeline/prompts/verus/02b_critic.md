@@ -12,9 +12,9 @@ only if one specific claim decides a check (a few calls at most:
 `verus_check_inputs`, `verus_sql`). Then write `analysis/critique.json` and
 stop:
 
-`{"estimates": {"state": "...", "read": "...", "write": "...", "build": "..."}, "checks": [{"id": "C1", "ok": true}, ..., {"id": "C7", "ok": false, "case": "...", "suggestion": "..."}], "verdict": "accept" | "revise"}`
+`{"estimates": {"state": "...", "read": "...", "write": "...", "build": "..."}, "checks": [{"id": "C1", "ok": true}, ..., {"id": "C7", "ok": false, "blocking": true, "case": "...", "suggestion": "..."}], "verdict": "accept" | "revise"}`
 
-`verdict` is `revise` if any check fails. Each estimate is one line with
+`verdict` is `revise` if any check fails with `"blocking": true`, else `accept` (the rest are notes). Each estimate is one line with
 its numbers; a failing check is one or two sentences each for `case` and
 `suggestion`, and the suggestion names the structure or key change that
 fixes it. Style, naming and nice-to-haves are not failures.

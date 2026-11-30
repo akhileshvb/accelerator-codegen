@@ -39,15 +39,17 @@ key after the serial lookups, and nothing is one serial pass over the data.
 Entries per component times real bytes (container overhead included) at SF3000, plus the build's transient
 peak. Name any component that stores what no read or write needs, duplicates another, or has a materially
 smaller layout at the same read and write speed. Compare the total with the base tables the state summarizes: state that rivals them blows up at
-high scale factors, so shrinking it is a `revise` unless the analysis shows no smaller layout keeps the read and write cost.
+high scale factors: say so in `memory` and fail S2 (blocking only beyond about twice the budget).
 
 ## 4. Try to beat it
 
 Name the cost that dominates the measured read (or the maintenance or memory), then find a candidate that
 removes it: a per-entry bound instead of a global one, a bound that depends on the parameter, a different
 sort or partition key, a finer or coarser grain, two families combined, or a family the analysis skipped.
-Simulate it the same way. If it is materially faster in time (not just fewer entries once reads take about a
-microsecond), maintains cheaper, or is materially smaller at the same speed, the verdict is `revise`.
+Simulate it the same way. Report it in `alternative` (`better`: true when it is materially faster in time, not just fewer entries once
+reads take about a microsecond, or maintains cheaper, or is materially smaller at the same speed). A better
+alternative is a note for the implementer and the optimizer, never a reason to revise: only the selected
+design's failed checks are.
 
 ## 5. Checks
 
@@ -63,11 +65,11 @@ Write `{{critique_path}}` and stop:
  "writes": "one line per table and mutation that touches more than it changes (empty when none)",
  "memory": "your SF3000 ledger in one line; the component to shrink and how, if any",
  "alternative": {"description": "...", "units_probe": "SELECT ...", "measured_units": "...", "better": false},
- "checks": [{"id": "R1", "ok": true}, {"id": "W1", "ok": false, "case": "...", "suggestion": "..."}],
+ "checks": [{"id": "R1", "ok": true}, {"id": "W1", "ok": false, "blocking": true, "case": "...", "suggestion": "..."}],
  "verdict": "accept"}
 ```
 
-`verdict` is `revise` if any check fails or `alternative.better` is true. Every finding names a fix inside the design (for a semantic corner case, a local fallback condition); never conclude that the query cannot be accelerated. Each estimate is one line with
+`verdict` is `revise` if any check fails with `"blocking": true`, else `accept` (non-blocking failures and a better alternative are notes). Every finding names a fix inside the design (for a semantic corner case, a local fallback condition); never conclude that the query cannot be accelerated. Each estimate is one line with
 numbers. A failing check gives one or two sentences each for `case` and `suggestion`, and the suggestion
 names the structure or key change that fixes it. Style, naming and nice-to-haves are not failures.
 

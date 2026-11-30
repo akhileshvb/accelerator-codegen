@@ -26,3 +26,15 @@ what goes wrong) or when the analysis leaves the cost unbounded and your estimat
 * **E1 exactness.** Multiplicity (duplicate join keys), NULLs, numeric widths at SF3000 (keys beyond
   2^31, sums beyond 64 bits), the engine's comparison semantics.
 * **C1 no answer cache.** The state is not a cache of final answers per binding.
+
+### Blocking or not
+
+Every failed check carries `"blocking": true` or `false`. Only blocking failures send the analysis back
+for a revision, which costs a full pass; the rest are handed to the implementer as notes. A failure is
+**blocking** when the design as written is wrong (a write or parameter value it answers incorrectly or cannot
+maintain), infeasible (it needs a facility that does not exist and cannot be built in the query's files, or
+cannot be built within the memory or time the scale allows), or does not scale (a read or write whose work
+grows with a table where the answer or the change does not, or a state or build peak beyond about twice
+the budget). A gap the implementer or the optimizer closes with a local change is **not blocking**: a
+constant-factor size or speed improvement, a primitive that still has to be published or measured, a bound
+that can be tightened, a layout that could be smaller, wording. When in doubt it is not blocking.

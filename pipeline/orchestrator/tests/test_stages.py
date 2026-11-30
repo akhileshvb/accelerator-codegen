@@ -375,14 +375,26 @@ def test_failed_check_sends_the_critique_back_to_the_main_session(harness):
     assert "global window" in calls[-1][2]
 
 
-def test_a_better_alternative_is_a_revision(harness):
-    harness.critiques.append({"verdict": "accept", "checks": [], "alternative": {"better": True}})
+def test_a_better_alternative_and_non_blocking_failures_are_notes_not_a_revision(harness):
+    harness.critiques.append({"verdict": "revise", "memory": "719 GB payload", "alternative": {"better": True, "description": "byte counts"},
+                              "checks": [{"id": "S2", "ok": False, "blocking": False, "case": "8-byte count", "suggestion": "use a byte"}]})
     stages, _ = harness()
-    assert stages[-1] == ("analysis", "main")
+    assert stages == [("analysis", "main"), ("analysis_critic", None)]
+    notes = (harness.dir / "analysis_critic_notes.md").read_text()
+    assert "S2: 8-byte count" in notes and "byte counts" in notes and "719 GB" in notes
+
+
+def test_a_revision_carries_only_the_blocking_failures(harness):
+    harness.critiques.append({"verdict": "revise", "checks": [
+        {"id": "W2", "ok": False, "blocking": True, "case": "re-insert loses postings"},
+        {"id": "S2", "ok": False, "blocking": False, "case": "wide count"}]})
+    stages, calls = harness()
+    assert stages[-1] == ("analysis", "main") and "re-insert loses postings" in calls[-1][2] and "wide count" not in calls[-1][2]
+    assert "S2" in (harness.dir / "analysis_critic_notes.md").read_text()
 
 
 def test_rounds_are_capped_and_zero_disables(harness):
-    revise = {"verdict": "revise", "checks": []}
+    revise = {"verdict": "revise", "checks": [{"id": "W1", "ok": False, "case": "x"}]}
     harness.critiques.extend([revise, revise])
     stages, _ = harness(analysis_critique_max_rounds=2)
     assert stages.count(("analysis_critic", None)) == 2 and stages.count(("analysis", "main")) == 3

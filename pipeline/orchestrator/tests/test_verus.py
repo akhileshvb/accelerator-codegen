@@ -51,6 +51,23 @@ def test_the_analysis_is_revised_with_json_patch_not_restated(tmp_path, monkeypa
     assert "verus_update_analysis" in actions.enabled_tools("verus_analysis")
 
 
+def test_only_blocking_failures_send_the_analysis_back_and_the_rest_become_notes(tmp_path) -> None:
+    from accel_pipeline.verus import stages
+
+    ctx = _ctx(tmp_path)
+    (Path(ctx.workspace) / "analysis").mkdir()
+    review = {"verdict": "revise", "checks": [
+        {"id": "C2", "ok": False, "blocking": True, "case": "a write rescans a table"},
+        {"id": "C3", "ok": False, "blocking": False, "case": "5% over the byte budget"},
+        {"id": "C4", "ok": False, "case": "no flag: blocking"}, {"id": "C1", "ok": True}]}
+    assert [c["id"] for c in stages._failed_checks(review)] == ["C2", "C4"]
+    stages._write_critic_notes(ctx, review, left=[])
+    notes = (Path(ctx.workspace) / "analysis" / "critic_notes.md").read_text()
+    assert "C3: 5% over the byte budget" in notes and "C2" not in notes
+    stages._write_critic_notes(ctx, {"checks": [{"id": "C1", "ok": True}]}, left=[])
+    assert not (Path(ctx.workspace) / "analysis" / "critic_notes.md").exists()
+
+
 # ---- stopping ----
 
 def test_budget_always_stops() -> None:

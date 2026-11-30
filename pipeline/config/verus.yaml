@@ -29,7 +29,7 @@ parallel_stages: true
 
 stages:
   reuse_spec_audit: true        # skip it when an accepted audit of the same SQL + schema + spec exists
-  analysis_revisions: 2         # critic -> analysis revision rounds (analysis revises in its own session)
+  analysis_revisions: 1         # critic -> analysis revision rounds (analysis revises in its own session)
   adversarial_revisions: 2      # strengthen rounds when the fault self-check misses a bug
   kernel_fix_rounds: 4          # per kernel phase (code, then proofs): the failure goes back to the kernel agent's session
   escalate_after_stalled_rounds: 2  # fix rounds in a row without progress -> a second opinion from
