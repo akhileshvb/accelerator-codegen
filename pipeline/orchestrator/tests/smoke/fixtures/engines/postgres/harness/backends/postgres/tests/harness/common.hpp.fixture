@@ -252,16 +252,25 @@ inline EntryPoint EntryPointOf(const Entry &entry) {
   return point;
 }
 
-// The reference SQL and the accelerated call for one tuple of the query's parameters (none: the catalog's own).
-inline std::pair<std::string, std::string> SqlPair(const Entry &entry, const Tuple &values = {}) {
-  if (values.empty())
-    return {entry.base_sql ? entry.base_sql : "", entry.aux_sql ? entry.aux_sql : entry.accelerator_sql};
+inline std::vector<Tuple> SuiteTuples(const Entry &entry);
+
+// The reference SQL and the accelerated call for one tuple of the query's parameters. No tuple: the catalog's own
+// pair, or, when the catalog has no default arguments ($n in its call), the suite's first tuple.
+inline std::pair<std::string, std::string> SqlPair(const Entry &entry, Tuple values = {}) {
+  const std::string call = entry.aux_sql ? entry.aux_sql : entry.accelerator_sql ? entry.accelerator_sql : "";
+  if (values.empty() && call.find('$') == std::string::npos)
+    return {entry.base_sql ? entry.base_sql : "", call};
+  if (values.empty()) {
+    const auto tuples = SuiteTuples(entry);
+    Require(!tuples.empty(), "the catalog entry has no default arguments and the query has no suite tuple");
+    values = tuples.front();
+  }
   const auto point = EntryPointOf(entry);
   Require(entry.fallback_sql != nullptr, "the catalog entry has no parameterised SQL");
   Require(values.size() >= point.arity, "parameter tuple has fewer values than the accelerated function's arguments");
-  std::string call = "SELECT * FROM " + point.function + "(";
-  for (std::size_t i = 0; i < point.arity; ++i) call += (i ? ", " : "") + values[i];
-  return {BindSql(entry.fallback_sql, values), call + ")"};
+  std::string accelerated = "SELECT * FROM " + point.function + "(";
+  for (std::size_t i = 0; i < point.arity; ++i) accelerated += (i ? ", " : "") + values[i];
+  return {BindSql(entry.fallback_sql, values), accelerated + ")"};
 }
 
 inline fs::path WorkloadSuite(const Entry &entry) {
