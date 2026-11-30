@@ -190,7 +190,7 @@ def use_tree_databases(tree: Path, workload: dict, env: dict[str, str]) -> None:
         env[key] = str(tree / ".data" / Path(env[key]).name)
 
 
-def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query: int) -> Path:
+def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query: int, engine: str) -> Path:
     """What the scripted agent reads: its fixtures and the known-good tree it copies the implementation from.
     It lives outside the tree (the agents see it read-only), so it is never part of the tree's history."""
     kit = work / "kit"
@@ -198,11 +198,15 @@ def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query
     shutil.copytree(HERE / "fixtures", kit / "fixtures")
     shutil.copyfile(HERE / "scripted_agent.py", kit / "scripted_agent.py")
     (kit / "scripted_agent.py").chmod(0o755)
+    from accel_pipeline import layout
+
     benchmark = fixture["benchmark"]
     reference = kit / "reference"
     reference.mkdir()
     git_archive(reference_rev, [f"accelerators/{benchmark}/q{query}", f"accelerators/{benchmark}/common", "accelerators/prims"],
                 reference)
+    shipped = [g.removesuffix("/**") for g in layout.harness_globs(engine)]  # the engine's own harnesses, when it ships them
+    git_archive(reference_rev, [p for p in shipped if (SOURCE_ROOT / p).exists()], reference)
     return kit
 
 
@@ -347,7 +351,7 @@ def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
     try:
         base = step("base tree", base_tree, args.rev, args.engine, fixture, env)
         tree = step("fresh tree", new_tree, base, work, fixture, env)
-        kit = step("kit", make_kit, work, args.reference_rev or args.rev, args.workload, fixture, query)
+        kit = step("kit", make_kit, work, args.reference_rev or args.rev, args.workload, fixture, query, args.engine)
         models, config = write_configs(tree, kit, case.get("config"))
         state = work / "state"
         inside = {NO_MODEL_ENV: "scripted", "ACCEL_SMOKE_KIT": str(kit), "ACCEL_SMOKE_REFERENCE": str(kit / "reference"),
