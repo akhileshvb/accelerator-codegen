@@ -1,3 +1,4 @@
+// A writer and several readers on separate connections: every read equals the reference at its snapshot. Usage: <query>.
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #include <atomic>

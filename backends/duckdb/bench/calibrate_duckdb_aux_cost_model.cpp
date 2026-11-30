@@ -1,3 +1,4 @@
+// Measures the query's interference and maintenance costs on this engine and writes the cost model JSON. Usage: --query <N> <cost_model.json>.
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #include "backends/duckdb/api/duckdb_runtime.hpp"

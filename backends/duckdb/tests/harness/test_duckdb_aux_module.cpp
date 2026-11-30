@@ -1,3 +1,4 @@
+// Per-query module smoke test: build, repeated answer and point write against the reference, on a private copy of the test database.
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #ifndef ACCEL_QUERY_NUMBER

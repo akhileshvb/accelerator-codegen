@@ -1,3 +1,4 @@
+// Write-frequency sweep of one registered query: reads on the reference SQL and on the accelerator, with the write mix applied at each point of ACCEL_AUX_WRITE_FREQUENCIES (bench_sweep_contract.md). Usage: --query <N> [<write_pct>].
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #include "backends/duckdb/api/duckdb_runtime.hpp"

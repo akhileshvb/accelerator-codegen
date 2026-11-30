@@ -1,3 +1,4 @@
+// The query's accelerator beside every other registered one: answers stay exact when another accelerator fails. Usage: <query>.
 #include "backends/duckdb/tests/harness/common.hpp"
 
 namespace h = accelerator_codegen::duckdb_harness;
