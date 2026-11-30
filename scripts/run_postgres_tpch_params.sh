@@ -37,7 +37,7 @@ for mode in $MODES; do
     -e ACCEL_PG_DIFF_KIND=aux \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "${CONTAINER}" \
-    /accel-build/accel/test_postgres_tpch_params "${QUERIES}" "${DRAWS}" "${SEED}" "${flags[@]}" "$@"
+    /accel-build/test_postgres_tpch_params "${QUERIES}" "${DRAWS}" "${SEED}" "${flags[@]}" "$@"
   rc=$?
   set -e
   [[ $rc -eq 0 ]] || fail=$((fail + 1))

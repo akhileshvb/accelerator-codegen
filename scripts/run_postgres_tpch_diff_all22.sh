@@ -30,7 +30,7 @@ for q in $QUERIES; do
     -e ACCEL_FORCE_MAINTENANCE_ACTION="${ACCEL_FORCE_MAINTENANCE_ACTION:-}" \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "${CONTAINER}" \
-    /accel-build/accel/test_postgres_tpch_differential "${q}" 2>&1)
+    /accel-build/test_postgres_tpch_differential "${q}" 2>&1)
   rc=$?
   set -e
   echo "$out" | tail -12

@@ -139,7 +139,7 @@ cmd_build() { # [target...]
 ensure_built() {
   local target missing=()
   for target in "$@"; do
-    docker exec "${NAME}" test -x "/accel-build/accel/${target}" || missing+=("${target}")
+    docker exec "${NAME}" test -x "/accel-build/${target}" || missing+=("${target}")
   done
   [[ ${#missing[@]} -eq 0 ]] || cmd_build "${missing[@]}"
 }
@@ -150,12 +150,11 @@ cmd_sql() { # file | -
 }
 
 in_container() { # binary args...
-  local binary="${1//${ACCEL_BUILD_DIR}//accel-build/accel}" var
+  local binary="$1" var
   shift
-  local args=() arg flags=()
-  # The build directory is /accel-build/accel in the container.
-  for arg in "$@"; do args+=("${arg//${ACCEL_BUILD_DIR}//accel-build/accel}"); done
-  docker exec "${NAME}" test -f "/accel-build/accel/${binary}" && binary="/accel-build/accel/${binary}"
+  local flags=()
+  # The build directory is mounted at its own path too, so paths under it need no translation.
+  docker exec "${NAME}" test -f "/accel-build/${binary}" && binary="/accel-build/${binary}"
   while IFS= read -r var; do flags+=(-e "${var}"); done < <(env | grep -E '^(ACCEL_|VERUS_KIT_|PGOPTIONS=|TMPDIR=)' || true)
   # the server reads its own settings: a run's fallback switch reaches it as a session setting
   [[ -z "${ACCEL_AUX_FORCE_FALLBACK:-}" || "${ACCEL_AUX_FORCE_FALLBACK}" == 0 ]] ||
@@ -164,8 +163,8 @@ in_container() { # binary args...
     -e ACCEL_PG_DOCKER=1 -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=postgres -e PGPASSWORD="${PASSWORD}" \
     -e ACCEL_PG_DB="${DB}" -e ACCEL_ENGINE_NAME=postgres -e ACCEL_WORKLOAD_KIND=aux_state \
     -e ACCEL_PG_DIFF_KIND=aux -e ACCEL_SRC=/accel-src \
-    -e LD_LIBRARY_PATH=/accel-build/accel:/usr/lib/postgresql/17/lib \
-    "${NAME}" "${binary}" "${args[@]}"
+    -e LD_LIBRARY_PATH=/accel-build:/usr/lib/postgresql/17/lib \
+    "${NAME}" "${binary}" "$@"
 }
 
 cmd_run() { # target|command [args...]: a built binary, else a PATH command (e.g. ctest), in the container

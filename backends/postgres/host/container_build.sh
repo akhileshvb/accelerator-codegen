@@ -10,8 +10,7 @@ PG_LIB=/usr/lib/postgresql/17/lib
 TARGETS="${ACCEL_PG_TARGETS//[;,]/ }"
 
 PG_CONFIG="$(command -v pg_config)"
-mkdir -p /accel-build/accel
-cd /accel-build/accel
+cd /accel-build
 rm -f CMakeCache.txt
 cmake /accel-src ${ACCEL_CMAKE_ARGS:--G Ninja -DCMAKE_BUILD_TYPE=Release -DACCELERATOR_CODEGEN_BUILD_POSTGRES=ON -DACCEL_CODEGEN_ENGINE=postgres} \
   -DACCEL_CALIBRATE_AT_BUILD=OFF \

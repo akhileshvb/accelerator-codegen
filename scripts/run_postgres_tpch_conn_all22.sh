@@ -19,7 +19,7 @@ run_one() {
     -e ACCEL_PG_DIFF_KIND=aux -e ACCEL_SRC=/accel-src \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "$@" \
-    "${CONTAINER}" "/accel-build/accel/${bin}" 2>&1)
+    "${CONTAINER}" "/accel-build/${bin}" 2>&1)
   rc=$?
   set -e
   echo "$out" | tail -8
