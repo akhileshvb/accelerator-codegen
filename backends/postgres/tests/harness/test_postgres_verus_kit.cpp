@@ -25,7 +25,7 @@
 //   from SQL.  Every run ends by checking that the stopped workers exit.
 // VERUS_KIT_BOUNDS_SQL=<file>: the query's bounds query (eval/harness/float_bounds.hpp), as for DuckDB.
 // A call the accelerator answered from SQL counts as a fallback (reported, and a failure of the run).
-// Connection: libpq's PG* environment, database TPCH_PG_DB (host.sh's) or PGDATABASE.
+// Connection: libpq's PG* environment, database ACCEL_PG_DB (host.sh's) or PGDATABASE.
 #include <libpq-fe.h>
 
 #include "eval/harness/suite.hpp"
@@ -299,8 +299,8 @@ private:
 // A copy of the connection's database for one run, dropped at the end.
 struct ScratchDatabase {
   ScratchDatabase() {
-    const char *base = std::getenv("TPCH_PG_DB") ? std::getenv("TPCH_PG_DB") : std::getenv("PGDATABASE");
-    Require(base != nullptr, "set TPCH_PG_DB (or PGDATABASE)");
+    const char *base = std::getenv("ACCEL_PG_DB") ? std::getenv("ACCEL_PG_DB") : std::getenv("PGDATABASE");
+    Require(base != nullptr, "set ACCEL_PG_DB (or PGDATABASE)");
     name = std::string(base) + "_run" + std::to_string(getpid());
     PgConn admin("postgres");
     admin.Exec("DROP DATABASE IF EXISTS " + name);

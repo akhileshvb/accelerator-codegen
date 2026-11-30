@@ -16,7 +16,7 @@
 //
 // Usage: test_postgres_tpch_fuzz [queries|all] [txns=150] [seed=1] [readers=2]
 //                                [write_interval_ms=0]
-// Env: TPCH_PG_DB (template, default accel_tpch_test), ACCEL_FORCE_MAINTENANCE_ACTION
+// Env: ACCEL_PG_DB (template, default accel_tpch_test), ACCEL_FORCE_MAINTENANCE_ACTION
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -33,7 +33,7 @@
 
 #include <libpq-fe.h>
 
-#include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
+#include "backends/postgres/tests/tpch/postgres_tpch_harness.hpp"
 #include "eval/tests/tpch_fuzz_writes.hpp"
 
 namespace {

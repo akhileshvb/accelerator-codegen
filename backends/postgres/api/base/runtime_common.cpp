@@ -31,9 +31,14 @@ void RegisterTask(const char *name, TaskFn fn) {
 	TaskRegistry().emplace_back(name, fn);
 }
 
-const KernelEntry *FindKernel(int query_id, bool parallel) {
+std::string KernelFunctionName(const KernelEntry &entry) {
+	return std::string("accel_") + entry.workload + "_q" + std::to_string(entry.query_id) +
+	       (entry.parallel ? "_parallel" : "");
+}
+
+const KernelEntry *FindKernel(const std::string &function) {
 	for (const auto &e : KernelRegistry()) {
-		if (e.query_id == query_id && e.parallel == parallel) {
+		if (KernelFunctionName(e) == function) {
 			return &e;
 		}
 	}

@@ -4,7 +4,7 @@
 #
 #   ACCEL_PG_CONTAINER=accel_pg_test scripts/run_postgres_tpch_params.sh [queries] [draws] [seed] [flags...]
 #
-# Env: ACCEL_PG_CONTAINER (default accel_pg_test), TPCH_PG_DB (default accel_tpch_test),
+# Env: ACCEL_PG_CONTAINER (default accel_pg_test), ACCEL_PG_DB (default accel_tpch_test),
 #      ACCEL_PG_PARAMS_MODES (default "plain perturb wide": which runs to do; each is a
 #      separate invocation: plain, --data-perturb, --wide-keys).
 # Extra flags (--keep-going, --max-edge=N, --timeout-ms=N, --classes=abc, ...) are passed through.
@@ -30,14 +30,14 @@ for mode in $MODES; do
     -e ACCEL_PG_DOCKER=1 \
     -e PGHOST=127.0.0.1 -e PGPORT=5432 \
     -e PGUSER="${PGUSER:-postgres}" -e PGPASSWORD="${PGPASSWORD:-postgres}" \
-    -e TPCH_PG_DB="${TPCH_PG_DB:-accel_tpch_test}" \
+    -e ACCEL_PG_DB="${ACCEL_PG_DB:-accel_tpch_test}" \
     -e ACCEL_ENGINE_NAME=postgres \
     -e ACCEL_WORKLOAD_KIND=aux_state \
     -e ACCEL_SRC=/accel-src \
     -e ACCEL_PG_DIFF_KIND=aux \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "${CONTAINER}" \
-    /accel-build/accel/test_postgres_tpch_params "${QUERIES}" "${DRAWS}" "${SEED}" "${flags[@]}" "$@"
+    /accel-build/test_postgres_tpch_params "${QUERIES}" "${DRAWS}" "${SEED}" "${flags[@]}" "$@"
   rc=$?
   set -e
   [[ $rc -eq 0 ]] || fail=$((fail + 1))

@@ -34,7 +34,7 @@ void Run(const Args &args, ResultWriter &out) {
 	Emit(dict.names, counts, out);
 }
 
-const KernelRegistrar kRegistrar({4, false, &Run, kSqlArgs, kSqlReturns});
+const KernelRegistrar kRegistrar({"tpch", 4, false, &Run, kSqlArgs, kSqlReturns});
 
 } // namespace
 } // namespace accelerator_codegen::pg_base::q4

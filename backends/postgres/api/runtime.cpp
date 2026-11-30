@@ -29,19 +29,10 @@ std::deque<PostgresQueryExecutor> &Executors() {
   return executors;
 }
 
-std::deque<PostgresQuerySql> &SqlEntries() {
-  static std::deque<PostgresQuerySql> entries;
-  return entries;
-}
-
 } // namespace
 
 void RegisterPostgresQueryExecutor(PostgresQueryExecutor entry) {
   Executors().push_back(entry);
-}
-
-void RegisterPostgresQuerySql(PostgresQuerySql entry) {
-  SqlEntries().push_back(entry);
 }
 
 void ExecutePostgresQuery(const char *workload, int query_id,
@@ -68,12 +59,7 @@ extern "C" {
 PG_FUNCTION_INFO_V1(accel_register_queries);
 Datum accel_register_queries(PG_FUNCTION_ARGS) {
   using namespace accelerator_codegen::aux_state::engine::postgres;
-  std::vector<PostgresQuerySql> entries(SqlEntries().begin(), SqlEntries().end());
-  std::sort(entries.begin(), entries.end(),
-            [](const PostgresQuerySql &a, const PostgresQuerySql &b) {
-              const int c = std::strcmp(a.workload, b.workload);
-              return c != 0 ? c < 0 : a.query_id < b.query_id;
-            });
+  const auto entries = PostgresQuerySqlEntries();
   if (SPI_connect() != SPI_OK_CONNECT) {
     ereport(ERROR, (errmsg("SPI_connect failed")));
   }

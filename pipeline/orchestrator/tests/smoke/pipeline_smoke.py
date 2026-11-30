@@ -209,11 +209,15 @@ def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query
     shutil.copytree(HERE / "fixtures", kit / "fixtures")
     shutil.copyfile(HERE / "scripted_agent.py", kit / "scripted_agent.py")
     (kit / "scripted_agent.py").chmod(0o755)
+    from accel_pipeline import layout
+
     benchmark = fixture["benchmark"]
     reference = kit / "reference"
     reference.mkdir()
-    git_archive(reference_rev, [f"accelerators/{benchmark}/q{query}", f"accelerators/{benchmark}/common", "accelerators/prims",
-                                *(g.removesuffix("/**") for g in layout.harness_globs(engine))], reference)
+    git_archive(reference_rev, [f"accelerators/{benchmark}/q{query}", f"accelerators/{benchmark}/common", "accelerators/prims"],
+                reference)
+    shipped = [g.removesuffix("/**") for g in layout.harness_globs(engine)]  # the engine's own harnesses, when it ships them
+    git_archive(reference_rev, [p for p in shipped if (SOURCE_ROOT / p).exists()], reference)
     return kit
 
 
@@ -320,6 +324,17 @@ def stop(proc: subprocess.Popen) -> None:
             pass
 
 
+def teardown_instances(tree: Path, engine: str, state: Path) -> None:
+    """`host.sh down` of every engine instance the run left under `state` (its `up` names the instance in its env
+    file), the innermost first."""
+    host = tree / "backends" / engine / "host.sh"
+    for env_file in sorted(state.rglob("env"), key=lambda path: -len(path.parts)):
+        names = [line.split("=", 1)[1] for line in env_file.read_text().splitlines() if line.startswith("ACCEL_ENGINE_INSTANCE=")]
+        if names:
+            run([str(host), "down"], env={**os.environ, "ACCEL_ENGINE_INSTANCE": names[0], "ACCEL_ENGINE_STATE_DIR": str(env_file.parent)},
+                check=False)
+
+
 def new_run_dir() -> Path:
     """A fresh run directory's path; all but the newest KEEP_RUNS - 1 earlier runs are deleted first."""
     runs = SMOKE_HOME / "runs"
@@ -366,9 +381,10 @@ def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
     except (SmokeError, subprocess.CalledProcessError) as exc:
         print(f"[smoke] FAILED while preparing: {exc}", file=sys.stderr)
         return 1
-    if name:
-        return smoke_report.verify_case(name, case, work, tree, timings)
-    return smoke_report.verify(tree, work, rc, timings, marks)
+    verdict = smoke_report.verify_case(name, case, work, tree, timings) if name else smoke_report.verify(tree, work, rc, timings, marks)
+    if name or verdict == 0:  # a failed run keeps its instances to be looked at
+        teardown_instances(tree, args.engine, work / "state")
+    return verdict
 
 
 def run_adversarial(args, fixture: dict, env: dict[str, str]) -> int:

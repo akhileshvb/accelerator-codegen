@@ -15,7 +15,7 @@ source "${ROOT}/pipeline/gates/mv_gate_common.sh"
 load_mv_gate_context "${ROOT}" "${QUERY}"
 
 CONTAINER="${ACCEL_PG_CONTAINER:-accel_pg_test}"
-DB="${TPCH_PG_DB:-accel_tpch_test}"
+DB="${ACCEL_PG_DB:-accel_tpch_test}"
 
 ensure_mv_postgres_ready "${ROOT}" || exit 1
 

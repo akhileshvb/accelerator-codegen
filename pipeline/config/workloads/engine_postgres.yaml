@@ -41,7 +41,7 @@ engine_profile:
     ninja_targets_env: ACCEL_PG_NINJA_TARGETS
     container_env: ACCEL_PG_CONTAINER
     default_container: accel_pg_test
-    binary_dir: /accel-build/accel
+    binary_dir: /accel-build
     connect: "From the host PGHOST=127.0.0.1 PGPORT=5434; inside the container PGHOST=127.0.0.1 PGPORT=5432. Sources are mounted at /accel-src in the container; the build runs cmake/ninja inside it."
     env:
       ACCEL_PG_DOCKER: "1"
@@ -115,7 +115,7 @@ engine_profile:
     reload_semantics: "GUC changes apply to a running background worker only if the worker re-reads them on SIGHUP; environment of the server process is read at process start."
 
   query_host:
-    dataset_env: PG_CONFIG
+    dataset_env: ACCEL_PG_DB
     work_db_suffix: ".postgres_work"
     verus_runner:
       target: test_postgres_verus_kit

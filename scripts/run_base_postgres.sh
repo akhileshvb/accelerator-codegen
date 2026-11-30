@@ -16,7 +16,7 @@
 # Env: SF (TPC-H scale factor, default 1; selects eval/bench/tpch/stateless_instances_sf${SF}.jsonl,
 #      i.e. Q11's FRACTION = 0.0001/SF), QUERIES (comma list, default all 22),
 #      ACCEL_PG_CONTAINER (default accel_pg_test; the module is built and installed in it),
-#      TPCH_PG_DB (default accel_tpch_test for SF1, accel_tpch_sf${SF} otherwise — the name
+#      ACCEL_PG_DB (default accel_tpch_test for SF1, accel_tpch_sf${SF} otherwise — the name
 #      backends/postgres/host.sh load creates),
 #      PGHOST/PGPORT/PGUSER/PGPASSWORD for the client (default 127.0.0.1:5434 postgres/postgres),
 #      OUT_DIR (default eval/bench/tpch/results), SKIP_BUILD=1 to reuse the installed module,
@@ -36,7 +36,7 @@ SEEDS="${2:-20}"
 OUT_DIR="${OUT_DIR:-${ROOT}/eval/bench/tpch/results}"
 SF="${SF:-1}"
 QUERIES="${QUERIES:-$(seq -s, 1 22)}"
-if [[ "$SF" == "1" ]]; then DB="${TPCH_PG_DB:-accel_tpch_test}"; else DB="${TPCH_PG_DB:-accel_tpch_sf${SF}}"; fi
+if [[ "$SF" == "1" ]]; then DB="${ACCEL_PG_DB:-accel_tpch_test}"; else DB="${ACCEL_PG_DB:-accel_tpch_sf${SF}}"; fi
 INSTANCES="${ROOT}/eval/bench/tpch/stateless_instances_sf${SF}.jsonl"
 [[ -f "$INSTANCES" ]] || { echo "no instance file $INSTANCES (build-stateless/stateless_matrix --scale-factor ${SF} --emit-instances ...)" >&2; exit 1; }
 CONTAINER="${ACCEL_PG_CONTAINER:-accel_pg_test}"

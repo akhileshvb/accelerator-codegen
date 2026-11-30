@@ -306,12 +306,7 @@ def _run_main(argv: list[str] | None = None) -> int:
 
         budget = activate(pipeline_config.concurrency)
         print(f"core budget: cpus={format_cpus(budget.cpus)} measure={format_cpus(budget.measure) or '-'} slot={budget.slot}", file=sys.stderr)
-    if pipeline_config.engine_name:
-        # The host-contract environment the gates use, so the agents' own host.sh calls
-        # (forwarded to their tools as ACCEL_*) configure and reach the same build and instance.
-        os.environ["ACCEL_INSTANCE_TAG"] = instance_tag(pipeline_config.worker_id, Path(pipeline_config.build_dir))
-        for key, value in instance_env(repo_root, pipeline_config.engine_name, Path(pipeline_config.build_dir)).items():
-            os.environ.setdefault(key, value)
+    export_instance_env(pipeline_config, repo_root)
     model_config = load_model_config(args.models_config, repo_root=primary_root)
     print(f"agent provider: {', '.join(sorted(set(model_config.stage_providers.values())))}", file=sys.stderr)
     query = args.query
@@ -870,6 +865,16 @@ def require(probe: Probe, **kwargs) -> None:
         raise SystemExit("\n".join(lines))
 
 
+def export_instance_env(pipeline_config, repo_root: Path) -> None:
+    """The host-contract environment the gates use, so the agents' own host.sh calls (forwarded to their tools as
+    ACCEL_*) and the data tools configure and reach the same build and instance. The instance is this build dir's own:
+    containers and databases are named by it, and the host's docker daemon is shared by every checkout."""
+    if pipeline_config.engine_name:
+        os.environ["ACCEL_INSTANCE_TAG"] = instance_tag(pipeline_config.worker_id, Path(pipeline_config.build_dir))
+        for key, value in instance_env(repo_root, pipeline_config.engine_name, Path(pipeline_config.build_dir)).items():
+            os.environ.setdefault(key, value)
+
+
 def check_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workload", required=True)
@@ -886,6 +891,7 @@ def check_main(argv: list[str] | None = None) -> int:
     cfg = load_pipeline_config(args.config, root)
     workload = load_workload(args.workload, root, engine=args.engine)
     cfg = apply_workload_overrides(cfg, workload)
+    export_instance_env(cfg, root)
     model_config = load_model_config(args.models_config, repo_root=root)
     if (args.mode or str(workload.get("mode") or "cpp")) == "verus":
         if args.models:

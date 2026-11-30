@@ -59,7 +59,7 @@ exec bwrap --die-with-parent --unshare-pid --unshare-ipc --unshare-uts \
   --dev /dev --proc /proc --ro-bind /sys /sys --tmpfs /tmp --tmpfs /dev/shm --tmpfs /home --tmpfs /flash1 \
   --bind "${TREE}" "${TREE}" --bind "${STATE}" "${STATE}" \
   --ro-bind "${CODEX_PKG}" "${CODEX_PKG}" --symlink "${CODEX_BIN}" /opt/bin/codex \
-  --bind /var/run/docker.sock /var/run/docker.sock \
+  --bind "$(realpath /var/run/docker.sock)" /run/docker.sock --symlink ../run /var/run \
   "${ro[@]}" \
   --clearenv \
   --setenv PATH "/opt/bin:/usr/bin" --setenv HOME "${TREE}/.home" --setenv USER "$(id -un)" \

@@ -337,8 +337,10 @@ using KernelFn = void (*)(const Args &args, ResultWriter &out);
 
 //! A kernel and its SQL definition.  `sql_args` is the argument list without
 //! parentheses ("date, double precision, double precision"), `sql_returns`
-//! the RETURNS clause ("TABLE (revenue numeric)").
+//! the RETURNS clause ("TABLE (revenue numeric)").  The SQL function is accel_<workload>_q<query_id>, with a
+//! _parallel suffix for the parallel variant.
 struct KernelEntry {
+	const char *workload;
 	int query_id;
 	bool parallel;
 	KernelFn fn;

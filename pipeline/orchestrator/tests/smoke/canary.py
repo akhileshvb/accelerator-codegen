@@ -161,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     rc = run_to_end(proc, work / "pipeline.log", args.timeout)
     python = tree / "pipeline/orchestrator/.venv/bin/python"
     subprocess.run([str(python), "-m", "accel_pipeline", "timeline", str(work)], env={**os.environ, "PYTHONPATH": str(tree / "pipeline/orchestrator")})
+    if rc == 0 and not args.until:  # a paused run resumes in its instances
+        smoke.teardown_instances(tree, args.engine, work / "state")
     print(f"[canary] exit {rc}; read {work / 'TIMELINE.md'} before a big run")
     return rc
 

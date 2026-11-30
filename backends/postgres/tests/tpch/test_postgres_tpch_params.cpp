@@ -26,7 +26,7 @@
 //          [--keep-going] [--data-perturb] [--wide-keys] [--negative-keys] [--plain]
 //          [--max-edge=N] [--tol=1e-9] [--timeout-ms=N] [--classes=abc]
 //   queries: all | 6 | 1,3,5 | 3-7
-// Env: TPCH_PG_DB (template DB), plus the usual PG* vars.
+// Env: ACCEL_PG_DB (template DB), plus the usual PG* vars.
 // Exit status: 0 = all calls matched, 1 = at least one mismatch/error, 2 = harness error.
 #include <algorithm>
 #include <array>
@@ -42,7 +42,7 @@
 
 #include <libpq-fe.h>
 
-#include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
+#include "backends/postgres/tests/tpch/postgres_tpch_harness.hpp"
 #include "eval/tests/tpch_param_templates.hpp"
 
 namespace {

@@ -18,7 +18,7 @@ for q in $QUERIES; do
     -e PGHOST=127.0.0.1 -e PGPORT=5432 \
     -e PGUSER="${PGUSER:-postgres}" -e PGPASSWORD="${PGPASSWORD:-postgres}" \
     -e PGOPTIONS="${PGOPTIONS:-}" \
-    -e TPCH_PG_DB="${TPCH_PG_DB:-accel_tpch_test}" \
+    -e ACCEL_PG_DB="${ACCEL_PG_DB:-accel_tpch_test}" \
     -e ACCEL_ENGINE_NAME=postgres \
     -e ACCEL_WORKLOAD_KIND=aux_state \
     -e ACCEL_SRC=/accel-src \
@@ -30,7 +30,7 @@ for q in $QUERIES; do
     -e ACCEL_FORCE_MAINTENANCE_ACTION="${ACCEL_FORCE_MAINTENANCE_ACTION:-}" \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "${CONTAINER}" \
-    /accel-build/accel/test_postgres_tpch_differential "${q}" 2>&1)
+    /accel-build/test_postgres_tpch_differential "${q}" 2>&1)
   rc=$?
   set -e
   echo "$out" | tail -12

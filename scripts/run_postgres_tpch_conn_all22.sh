@@ -14,12 +14,12 @@ run_one() {
   out=$(docker exec \
     -e ACCEL_PG_DOCKER=1 -e PGHOST=127.0.0.1 -e PGPORT=5432 \
     -e PGUSER="${PGUSER:-postgres}" -e PGPASSWORD="${PGPASSWORD:-postgres}" \
-    -e TPCH_PG_DB="${TPCH_PG_DB:-accel_tpch_test}" \
+    -e ACCEL_PG_DB="${ACCEL_PG_DB:-accel_tpch_test}" \
     -e ACCEL_ENGINE_NAME=postgres -e ACCEL_WORKLOAD_KIND=aux_state \
     -e ACCEL_PG_DIFF_KIND=aux -e ACCEL_SRC=/accel-src \
     -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
     "$@" \
-    "${CONTAINER}" "/accel-build/accel/${bin}" 2>&1)
+    "${CONTAINER}" "/accel-build/${bin}" 2>&1)
   rc=$?
   set -e
   echo "$out" | tail -8

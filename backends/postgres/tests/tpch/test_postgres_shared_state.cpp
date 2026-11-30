@@ -28,7 +28,7 @@
 // sandbox container via `pgsbx.sh run`.
 //
 // Usage: test_postgres_shared_state [scenario|all] [seconds=12] [seed=1]
-// Env:   TPCH_PG_DB (template DB; a fresh copy is made), ACCEL_PG_DOCKER=1
+// Env:   ACCEL_PG_DB (template DB; a fresh copy is made), ACCEL_PG_DOCKER=1
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -46,7 +46,7 @@
 
 #include <libpq-fe.h>
 
-#include "backends/postgres/tests/harness/postgres_tpch_harness.hpp"
+#include "backends/postgres/tests/tpch/postgres_tpch_harness.hpp"
 #include "eval/tests/tpch_fuzz_writes.hpp"
 
 namespace {

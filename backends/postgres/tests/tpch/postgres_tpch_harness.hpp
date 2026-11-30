@@ -355,7 +355,7 @@ inline void EnsureMutationTriggers(const Tools &tools) {
 inline Tools ConnectTpch() {
   auto tools = DiscoverTools();
   Require(tools.ok, "PostgreSQL not available: " + tools.error);
-  const char *tpch_db = std::getenv("TPCH_PG_DB");
+  const char *tpch_db = std::getenv("ACCEL_PG_DB");
   tools.database = (tpch_db && *tpch_db) ? tpch_db : "accel_tpch_test";
   EnsureExtension(tools);
   auto check = QuerySQL(tools, "SELECT COUNT(*) FROM lineitem");

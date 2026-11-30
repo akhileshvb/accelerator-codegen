@@ -5,7 +5,7 @@
 #
 #   scripts/build_base_pg.sh [--schema SCHEMA] [--db DB] [--no-register]
 #
-# Defaults: schema public, db $TPCH_PG_DB or accel_tpch_test, container
+# Defaults: schema public, db $ACCEL_PG_DB or accel_tpch_test, container
 # $ACCEL_PG_CONTAINER or accel_pg_test.  The module build is
 # scripts/build_accel_postgres_extension.sh (SIMD flags: -DACCEL_BASE_COPTS).
 # Use a separate --schema to keep the base functions next to other accelerator
@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONTAINER="${ACCEL_PG_CONTAINER:-accel_pg_test}"
 SCHEMA=public
-DB="${TPCH_PG_DB:-accel_tpch_test}"
+DB="${ACCEL_PG_DB:-accel_tpch_test}"
 REGISTER=1
 while [[ $# -gt 0 ]]; do
   case "$1" in

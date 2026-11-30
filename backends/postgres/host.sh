@@ -11,10 +11,11 @@ STATE="${ACCEL_ENGINE_STATE_DIR}"
 ENV_FILE="${STATE}/env"
 NAME="accel_pg_${ACCEL_ENGINE_INSTANCE}"
 DB="accel_${ACCEL_ENGINE_INSTANCE//[^a-zA-Z0-9]/_}"
-IMAGE="${ACCEL_PG_IMAGE:-postgres:17}"
+# a database name holds at most 63 bytes: a longer instance name keeps its head and a checksum of the whole
+[[ ${#DB} -le 63 ]] || DB="${DB:0:52}_$(cksum <<<"${ACCEL_ENGINE_INSTANCE}" | cut -d' ' -f1)"
+BASE_IMAGE="${ACCEL_PG_IMAGE:-postgres:17}"
+IMAGE="accel-pg-build:$(cat "${HOST_DIR}/Dockerfile" <<<"${BASE_IMAGE}" - | cksum | cut -d' ' -f1)"
 PASSWORD=postgres
-DUCKDB_ROOT="${ACCEL_DUCKDB_ROOT:-${ACCEL_PIPELINE_PRIMARY_REPO:-${ROOT}}/../duckdb-dbcapture}"
-DUCKDB_SEED="${ACCEL_DUCKDB_SEED:-}"
 
 psql_in() { docker exec -i -e PGOPTIONS="-c client_min_messages=warning" "${NAME}" psql -X -q -v ON_ERROR_STOP=1 -U postgres "$@"; }
 
@@ -30,21 +31,8 @@ free_port() {
 
 load_env() { set -a; source "${ENV_FILE}"; set +a; }
 
-# JSON array of the existing directories among the arguments (the `info` verb's mounts).
-json_dirs() {
-  local out="" d
-  for d in "$@"; do
-    [[ -n "${d}" && -d "${d}" ]] || continue
-    d="$(cd "${d}" && pwd -P)"
-    out+="${out:+, }\"${d}\""
-  done
-  printf '[%s]' "${out}"
-}
-
 cmd_info() {
-  # mounts: the external checkouts the verbs need at runtime (absolute, existing); docker: they need the daemon
-  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "mounts": {"ro": %s, "rw": []}, "docker": true}\n' \
-    "$(json_dirs "${DUCKDB_ROOT}" "${DUCKDB_SEED}")"
+  printf '{"engine": "postgres", "embedded": false, "verbs": ["info", "up", "down", "load", "build", "sql", "run", "slot"], "mounts": {"ro": [], "rw": []}, "docker": true}\n'
 }
 
 # The instance's database (empty until `load`): `build` registers the extension in it.
@@ -53,14 +41,20 @@ ensure_db() {
     psql_in -d postgres -c "CREATE DATABASE \"${DB}\"" >/dev/null
 }
 
+# The instance image, built once per base image and Dockerfile and shared by every instance.
+ensure_image() {
+  local log
+  docker image inspect "${IMAGE}" >/dev/null 2>&1 && return
+  log="$(docker build -q --build-arg BASE_IMAGE="${BASE_IMAGE}" -t "${IMAGE}" "${HOST_DIR}" 2>&1)" || { echo "${log}" >&2; return 1; }
+}
+
 cmd_up() {
+  ensure_image
   mkdir -p "${STATE}/data" "${STATE}/logs" "${ACCEL_BUILD_DIR:?}"
   if ! docker ps --format '{{.Names}}' | grep -qx "${NAME}"; then
     docker rm -f "${NAME}" >/dev/null 2>&1 || true
-    local port seed=() duckdb=()
+    local port
     port="$(free_port)"
-    [[ -z "${DUCKDB_SEED}" ]] || seed=(-v "${DUCKDB_SEED}:/accel-duckdb-seed:ro")
-    [[ ! -d "${DUCKDB_ROOT}" ]] || duckdb=(-v "${DUCKDB_ROOT}:/accel-duckdb:ro")
     docker run -d --name "${NAME}" \
       --shm-size="${ACCEL_PG_SHM_SIZE:-2g}" \
       -e POSTGRES_PASSWORD="${PASSWORD}" \
@@ -69,13 +63,13 @@ cmd_up() {
       -v "${STATE}/data:/var/lib/postgresql/data" \
       -v "${ROOT}:/accel-src" \
       -v "${ACCEL_BUILD_DIR}:/accel-build" \
-      "${duckdb[@]}" "${seed[@]}" \
+      -v "${ROOT}:${ROOT}" -v "${ACCEL_BUILD_DIR}:${ACCEL_BUILD_DIR}" -v "${STATE}:${STATE}" \
       "${IMAGE}" \
       -c shared_buffers="${ACCEL_PG_SHARED_BUFFERS:-256MB}" \
       -c work_mem=64MB -c maintenance_work_mem=256MB -c max_wal_size=2GB -c autovacuum=off \
       ${ACCEL_PG_EXTRA_ARGS:-} >/dev/null
-    printf 'PGHOST=127.0.0.1\nPGPORT=%s\nPGUSER=postgres\nPGPASSWORD=%s\nTPCH_PG_DB=%s\nACCEL_PG_CONTAINER=%s\n' \
-      "${port}" "${PASSWORD}" "${DB}" "${NAME}" >"${ENV_FILE}"
+    printf 'PGHOST=127.0.0.1\nPGPORT=%s\nPGUSER=postgres\nPGPASSWORD=%s\nACCEL_PG_DB=%s\nACCEL_PG_CONTAINER=%s\nACCEL_ENGINE_INSTANCE=%s\n' \
+      "${port}" "${PASSWORD}" "${DB}" "${NAME}" "${ACCEL_ENGINE_INSTANCE}" >"${ENV_FILE}"
   fi
   local _
   for _ in $(seq 1 90); do
@@ -94,7 +88,7 @@ cmd_down() {
   docker rm -f "${NAME}" >/dev/null 2>&1 || true
   # The data directory is owned by the container's postgres user.
   [[ ! -d "${STATE}/data" ]] ||
-    docker run --rm -v "${STATE}:/state" --entrypoint sh "${IMAGE}" -c 'rm -rf /state/data'
+    docker run --rm -v "${STATE}:/state" --entrypoint sh "${BASE_IMAGE}" -c 'rm -rf /state/data'
   rm -rf "${STATE}"
 }
 
@@ -110,9 +104,14 @@ cmd_load() { # schema.sql [constraints.sql]
   # in the schema's table order, so a foreign key's referenced table is loaded first
   for table in $(grep -oiE 'create table +[a-z_0-9]+' "${schema}" | awk '{print $3}'); do
     tbl="${ACCEL_DATASET_DIR}/${table}.tbl"
-    [[ -f "${tbl}" ]] || continue
-    # dbgen lines end with a delimiter: strip it.
-    sed 's/|$//' "${tbl}" | psql_in -d "${DB}" -c "COPY ${table} FROM STDIN WITH (FORMAT text, DELIMITER '|')"
+    [[ -s "${tbl}" ]] || continue
+    columns="$(psql_in -d "${DB}" -tAc "select count(*) from information_schema.columns where table_schema = 'public' and table_name = '${table}'")"
+    # dbgen lines end with a delimiter, which would be one column too many: strip it. A bare empty field is NULL and "" the empty string.
+    if (($(head -n1 "${tbl}" | tr -cd '|' | wc -c) >= columns)); then
+      sed 's/|$//' "${tbl}"
+    else
+      cat "${tbl}"
+    fi | psql_in -d "${DB}" -c "COPY ${table} FROM STDIN WITH (FORMAT csv, DELIMITER '|')"
   done
   [[ -z "${constraints}" ]] || psql_in -d "${DB}" -f - <"${constraints}"
   psql_in -d "${DB}" -c 'ANALYZE'
@@ -122,9 +121,8 @@ cmd_load() { # schema.sql [constraints.sql]
 cmd_build() { # [target...]
   docker exec \
     -e ACCEL_PG_TARGETS="${*}" \
-    -e ACCEL_BUILD_JOBS="${ACCEL_BUILD_JOBS:-}" \
+    -e ACCEL_BUILD_JOBS="${ACCEL_BUILD_JOBS:-}" -e ACCEL_CMAKE_ARGS="${ACCEL_CMAKE_ARGS:-}" \
     -e ACCEL_HOST_UID="$(id -u)" -e ACCEL_HOST_GID="$(id -g)" \
-    -e ACCEL_DUCKDB_SEED="${DUCKDB_SEED}" \
     -e ACCEL_VERUS_LIB_DIR="${ACCEL_VERUS_LIB_DIR:-}" \
     "${NAME}" bash /accel-src/backends/postgres/host/container_build.sh
   # A fresh LOAD of the new .so needs fresh backends; register against the loaded schema.
@@ -140,7 +138,7 @@ cmd_build() { # [target...]
 ensure_built() {
   local target missing=()
   for target in "$@"; do
-    docker exec "${NAME}" test -x "/accel-build/accel/${target}" || missing+=("${target}")
+    docker exec "${NAME}" test -x "/accel-build/${target}" || missing+=("${target}")
   done
   [[ ${#missing[@]} -eq 0 ]] || cmd_build "${missing[@]}"
 }
@@ -153,21 +151,36 @@ cmd_sql() { # file | -
 in_container() { # binary args...
   local binary="$1" var
   shift
-  local args=() arg flags=()
-  # The build directory is /accel-build/accel in the container.
-  for arg in "$@"; do args+=("${arg//${ACCEL_BUILD_DIR}//accel-build/accel}"); done
-  docker exec "${NAME}" test -f "/accel-build/accel/${binary}" && binary="/accel-build/accel/${binary}"
-  while IFS= read -r var; do flags+=(-e "${var}"); done < <(
-    env | grep -E '^(ACCEL_(PG_|SLOT_|FORCE_)|TPCH_|VERUS_KIT_|PGOPTIONS)' || true)
-  docker exec "${flags[@]}" \
+  local flags=()
+  # The build directory is mounted at its own path too, so paths under it need no translation.
+  docker exec "${NAME}" test -f "/accel-build/${binary}" && binary="/accel-build/${binary}"
+  while IFS= read -r var; do flags+=(-e "${var}"); done < <(env | grep -E '^(ACCEL_|VERUS_KIT_|PGOPTIONS=|TMPDIR=)' || true)
+  # the server reads its own settings: a run's fallback switch reaches it as a session setting
+  [[ -z "${ACCEL_AUX_FORCE_FALLBACK:-}" || "${ACCEL_AUX_FORCE_FALLBACK}" == 0 ]] ||
+    flags+=(-e "PGOPTIONS=${PGOPTIONS:-} -c accel.force_fallback=on")
+  docker exec -u "$(id -u):$(id -g)" "${flags[@]}" \
     -e ACCEL_PG_DOCKER=1 -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=postgres -e PGPASSWORD="${PASSWORD}" \
-    -e TPCH_PG_DB="${DB}" -e ACCEL_ENGINE_NAME=postgres -e ACCEL_WORKLOAD_KIND=aux_state \
+    -e ACCEL_PG_DB="${DB}" -e ACCEL_ENGINE_NAME=postgres -e ACCEL_WORKLOAD_KIND=aux_state \
     -e ACCEL_PG_DIFF_KIND=aux -e ACCEL_SRC=/accel-src \
-    -e LD_LIBRARY_PATH=/accel-build/accel:/accel-build/duckdb/src:/usr/lib/postgresql/17/lib \
-    "${NAME}" "${binary}" "${args[@]}"
+    -e LD_LIBRARY_PATH=/accel-build:/usr/lib/postgresql/17/lib \
+    "${NAME}" "${binary}" "$@"
+}
+
+# The run's thread caps are the server's settings, which take effect for workers that start after the reload: a cap the
+# run does not set goes back to the default. Runs side by side on one instance share them.
+apply_thread_caps() {
+  local pair var setting flags=()
+  for pair in ACCEL_AUX_THREADS:threads ACCEL_AUX_READ_THREADS:read_threads ACCEL_AUX_BUILD_THREADS:build_threads \
+    ACCEL_AUX_MAINT_THREADS:maint_threads; do
+    var="${pair%%:*}" setting="accel.${pair#*:}"
+    if [[ -n "${!var:-}" ]]; then flags+=(-c "ALTER SYSTEM SET ${setting} = ${!var}"); else flags+=(-c "ALTER SYSTEM RESET ${setting}"); fi
+  done
+  psql_in -d postgres "${flags[@]}" -c "SELECT pg_reload_conf()" >/dev/null
+  sleep 0.3
 }
 
 cmd_run() { # target|command [args...]: a built binary, else a PATH command (e.g. ctest), in the container
+  apply_thread_caps
   in_container "$@"
 }
 

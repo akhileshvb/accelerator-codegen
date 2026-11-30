@@ -1,6 +1,6 @@
 UPDATE lineitem SET l_extendedprice = l_extendedprice + 19.99
-WHERE rowid IN (
-    SELECT lineitem.rowid FROM lineitem JOIN part ON l_partkey = p_partkey
+WHERE (l_orderkey, l_linenumber) IN (
+    SELECT l_orderkey, l_linenumber FROM lineitem JOIN part ON l_partkey = p_partkey
     WHERE l_shipdate >= DATE '1995-06-01' AND l_shipdate < DATE '1995-07-01'
       AND l_comment NOT LIKE 'v14-%'
     ORDER BY l_orderkey, l_linenumber LIMIT 8

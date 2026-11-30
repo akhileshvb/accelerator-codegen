@@ -8,7 +8,7 @@
 #   4. install mutation triggers, run Q6 smoke on the write-mix sweep
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DB="${TPCH_PG_DB:-accel_tpch_sf3000}"
+DB="${ACCEL_PG_DB:-accel_tpch_sf3000}"
 DRIVER_PID="${1:-}"   # pid of postgres_tpch_indexes_parallel_sf3000.sh
 export PGPASSWORD="${PGPASSWORD:-postgres}" PGHOST="${PG_HOST:-127.0.0.1}" PGPORT="${PG_PORT:-5434}" PGUSER="${PGUSER:-postgres}"
 q() { psql -d "${DB}" -tAc "$1"; }
@@ -36,7 +36,7 @@ log "installing mutation triggers"
 bash "${ROOT}/scripts/ensure_accel_postgres_mutation_triggers.sh" "${DB}" || log "trigger install FAILED"
 
 log "smoke: Q6 write-mix"
-ACCEL_PG_SKIP_NATIVE=1 ACCEL_PG_REFRESH_SAMPLES=1 TPCH_PG_DB="${DB}" \
+ACCEL_PG_SKIP_NATIVE=1 ACCEL_PG_REFRESH_SAMPLES=1 ACCEL_PG_DB="${DB}" \
   OUT_DIR="${ROOT}/eval/bench/tpch/results_pg_sf3000_smoke" \
   bash "${ROOT}/scripts/run_tpch_pg_matview_vs_aux_write_mix_sweep.sh" smoke
 log "FINISH DONE"

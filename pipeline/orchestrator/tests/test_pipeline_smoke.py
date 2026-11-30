@@ -116,3 +116,22 @@ def test_a_new_run_deletes_all_but_the_newest_earlier_runs(tmp_path, monkeypatch
     new = pipeline_smoke.new_run_dir()
     assert sorted(p.name for p in (tmp_path / "runs").iterdir()) == ["20261025-090000", "20261025-100000"]
     assert new.parent == tmp_path / "runs" and not new.exists()
+
+
+def test_teardown_downs_the_instances_a_run_left_innermost_first(tmp_path):
+    import pipeline_smoke
+
+    host = tmp_path / "tree" / "backends" / "toy" / "host.sh"
+    host.parent.mkdir(parents=True)
+    host.write_text('#!/usr/bin/env bash\necho "$1 ${ACCEL_ENGINE_INSTANCE} ${ACCEL_ENGINE_STATE_DIR##*/}" >>"${DOWN_LOG}"\n')
+    host.chmod(0o755)
+    state = tmp_path / "state"
+    for directory, name in (("main", "smoke_1"), ("main/quick", "smoke_1-quick"), ("embedded", "")):
+        (state / directory).mkdir(parents=True, exist_ok=True)
+        (state / directory / "env").write_text(f"ACCEL_DB=x\n{'ACCEL_ENGINE_INSTANCE=' + name if name else ''}\n")
+    os.environ["DOWN_LOG"] = str(tmp_path / "down.log")
+    try:
+        pipeline_smoke.teardown_instances(tmp_path / "tree", "toy", state)
+    finally:
+        del os.environ["DOWN_LOG"]
+    assert (tmp_path / "down.log").read_text().splitlines() == ["down smoke_1-quick quick", "down smoke_1 main"]

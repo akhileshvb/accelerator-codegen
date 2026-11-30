@@ -41,6 +41,12 @@ PY
   exit $?
 }
 
+if [[ "$(engine_trait embedded)" != "True" ]]; then  # the engine's scan entry points are the server's: the driver cannot link a module
+  STATUS="skip"
+  REASON="not applicable: the host cannot link the module outside its server (host.sh info: embedded=false)"
+  finish
+fi
+
 if [[ ! -f "${BUILD}/CMakeCache.txt" ]]; then
   gen=()
   command -v ninja >/dev/null && gen=(-G Ninja)

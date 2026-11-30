@@ -1922,29 +1922,6 @@ public:
 	} nulls;
 };
 
-bool ParseFunctionName(const char *name, int &query_id, bool &parallel) {
-	static const char kPrefix[] = "accel_tpch_q";
-	if (std::strncmp(name, kPrefix, sizeof(kPrefix) - 1) != 0) {
-		return false;
-	}
-	const char *p = name + sizeof(kPrefix) - 1;
-	char *end = nullptr;
-	const long q = std::strtol(p, &end, 10);
-	if (end == p) {
-		return false;
-	}
-	query_id = static_cast<int>(q);
-	if (*end == '\0') {
-		parallel = false;
-		return true;
-	}
-	if (std::strcmp(end, "_parallel") == 0) {
-		parallel = true;
-		return true;
-	}
-	return false;
-}
-
 } // namespace
 } // namespace accelerator_codegen::pg_base
 
@@ -1958,12 +1935,7 @@ PG_FUNCTION_INFO_V1(accel_base_dispatch);
 Datum accel_base_dispatch(PG_FUNCTION_ARGS) {
 	using namespace accelerator_codegen::pg_base;
 	const char *fname = get_func_name(fcinfo->flinfo->fn_oid);
-	int query_id = 0;
-	bool parallel = false;
-	if (!fname || !ParseFunctionName(fname, query_id, parallel)) {
-		ereport(ERROR, (errmsg("accel_base_dispatch: unexpected function name %s", fname ? fname : "?")));
-	}
-	const KernelEntry *entry = FindKernel(query_id, parallel);
+	const KernelEntry *entry = fname ? FindKernel(fname) : nullptr;
 	if (!entry) {
 		ereport(ERROR, (errmsg("no base kernel registered for %s", fname)));
 	}
@@ -2000,7 +1972,7 @@ Datum accel_base_register(PG_FUNCTION_ARGS) {
 	const char *qschema = quote_identifier(schema);
 	std::vector<KernelEntry> entries(KernelRegistry().begin(), KernelRegistry().end());
 	std::sort(entries.begin(), entries.end(), [](const KernelEntry &a, const KernelEntry &b) {
-		return a.query_id != b.query_id ? a.query_id < b.query_id : a.parallel < b.parallel;
+		return KernelFunctionName(a) < KernelFunctionName(b);
 	});
 	if (SPI_connect() != SPI_OK_CONNECT) {
 		ereport(ERROR, (errmsg("SPI_connect failed")));
@@ -2008,8 +1980,7 @@ Datum accel_base_register(PG_FUNCTION_ARGS) {
 	std::string sql = std::string("CREATE SCHEMA IF NOT EXISTS ") + qschema;
 	SPI_execute(sql.c_str(), false, 0);
 	for (const auto &e : entries) {
-		const std::string name = std::string(qschema) + ".accel_tpch_q" + std::to_string(e.query_id) +
-		                         (e.parallel ? "_parallel" : "");
+		const std::string name = std::string(qschema) + "." + KernelFunctionName(e);
 		sql = "DROP FUNCTION IF EXISTS " + name + "(" + e.sql_args + ") CASCADE";
 		if (SPI_execute(sql.c_str(), false, 0) < 0) {
 			ereport(ERROR, (errmsg("failed: %s", sql.c_str())));
