@@ -49,6 +49,7 @@ load_key() { # schema.sql [constraints.sql]
   {
     cat "$@"
     realpath "${ACCEL_DATASET_DIR}"
+    stat -c '%s %Y' "$(realpath "${CLI}")"  # the binary that writes the file: its storage version must match the reader's
     find "${ACCEL_DATASET_DIR}" -maxdepth 1 -type f -printf '%f %s %T@\n' | sort
   } | sha256sum | cut -c1-24
 }
