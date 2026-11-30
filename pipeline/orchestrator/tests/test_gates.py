@@ -677,7 +677,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {"aux_bench_target": "bench_aux", "aux_bench_suites": "lineitem_only"})
     monkeypatch.setattr(gates, "host_info", lambda *a: {"embedded": True})
-    cfg = SimpleNamespace(repo_root=repo, build_dir=tmp_path / "build")
+    cfg = SimpleNamespace(repo_root=repo, build_dir=tmp_path / "build", quick_tier=QuickTierConfig(profile_run_budget_sec=12.0))
     instance = {"engine_instance": "i-quick", "engine_state_dir": "/state-quick", "dataset": "/subset"}
     return Bench(cfg, {"engine_name": "fake", "benchmark_name": "acme"}, 3, instance), tmp_path / "host.log"
 
@@ -723,10 +723,10 @@ def test_the_outermost_perf_command_goes_through_the_host(bench, monkeypatch):
 def test_the_profile_samples_read_write_and_build(bench, monkeypatch):
     b, _ = bench
     calls = []
-    monkeypatch.setattr(perf_bench, "profile_hit_path", lambda cmd, env, **kw: calls.append(("hit", cmd[-1], env["ACCEL_AUX_WRITE_FREQUENCIES"], kw["hit_us"])) or {"status": "ok"})
+    monkeypatch.setattr(perf_bench, "profile_hit_path", lambda cmd, env, **kw: calls.append(("hit", cmd[-1], env["ACCEL_AUX_WRITE_FREQUENCIES"], kw["hit_us"], kw["run_budget_sec"])) or {"status": "ok"})
     monkeypatch.setattr(perf_bench, "profile_build", lambda cmd, env, **kw: calls.append(("build",)) or {"status": "ok"})
     assert set(b.profile(5.0)) == {"read", "write", "build"}
-    assert calls[0][:3] == ("hit", "0", "0") and calls[0][3] == 250.0
+    assert calls[0][:3] == ("hit", "0", "0") and calls[0][3] == 250.0 and calls[0][4] == 12.0  # the config's run budget
     assert calls[1][:3] == ("hit", "50", "50") and calls[1][3] == pytest.approx(575.0)  # the mix's measured time per operation
     assert calls[2] == ("build",)
 
