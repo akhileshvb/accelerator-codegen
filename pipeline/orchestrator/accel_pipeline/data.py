@@ -2305,8 +2305,10 @@ def instance_tag(worker_id: str, build_dir: Path) -> str:
 
 
 def instance_env(repo_root: Path, engine: str, build_dir: Path) -> dict[str, str]:
-    """The caller-set variables of the contract; the environment wins over these defaults."""
-    instance = os.environ.get("ACCEL_ENGINE_INSTANCE") or f"{os.environ.get('ACCEL_INSTANCE_TAG') or 'accel'}-{engine}"
+    """The caller-set variables of the contract; the environment wins over these defaults. The default instance is
+    this build dir's own: containers and databases are named by instance, which the host's docker daemon shares."""
+    tag = os.environ.get("ACCEL_INSTANCE_TAG") or instance_tag(os.environ.get("ACCEL_PIPELINE_WORKER_ID", ""), build_dir)
+    instance = os.environ.get("ACCEL_ENGINE_INSTANCE") or f"{tag}-{engine}"
     return {
         "ACCEL_ENGINE_INSTANCE": instance,
         "ACCEL_ENGINE_STATE_DIR": os.environ.get("ACCEL_ENGINE_STATE_DIR")
