@@ -184,7 +184,7 @@ std::string ParamJson(const std::string &workload) {
   }
   const auto sets = EnvOr("ACCEL_PARAM_SETS", "8");
   const auto seed = EnvOr("ACCEL_PARAM_SEED", std::to_string(std::random_device{}() % 1000000000u));
-  const auto command = "python3 '" + src + "/eval/bench/" + workload + "/gen_params.py' " +
+  const auto command = "python3 '" + src + "/eval/harness/gen_params.py' '" + workload + "' " +
                        std::to_string(std::stoi(sets)) + " " + std::to_string(std::stoll(seed));
   std::unique_ptr<std::FILE, int (*)(std::FILE *)> pipe(popen(command.c_str(), "r"), pclose);
   if (!pipe) {
@@ -215,7 +215,7 @@ const std::vector<std::string> &DrawArgumentLists(const std::string &workload, i
   }
   std::vector<std::string> lists;
   for (const auto &set : queries.at(query).At("sets").array) {
-    lists.push_back(set.At("cpp").text);
+    lists.push_back(set.At("args").text);
   }
   std::cerr << "[params] " << workload << " q" << query << " seed=" << root.At("seed").text << " sets=" << lists.size()
             << "\n";

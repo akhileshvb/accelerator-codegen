@@ -45,12 +45,12 @@
 'ALGERIA', 0.000000001
 'ALGERIA', 0.0000000001
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'BRAZIL', 0.000005
-'INDONESIA', 0.000005
-'MOZAMBIQUE', 0.000005
-'CANADA', 0.000005
-'IRAQ', 0.000005
-'MOROCCO', 0.000005
-'ARGENTINA', 0.000005
-'ALGERIA', 0.000005
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'ETHIOPIA', 0.000100000
+'VIETNAM', 0.000100000
+'PERU', 0.000100000
+'GERMANY', 0.000100000
+'IRAQ', 0.000100000
+'BRAZIL', 0.000100000
+'MOZAMBIQUE', 0.000100000
+'FRANCE', 0.000100000

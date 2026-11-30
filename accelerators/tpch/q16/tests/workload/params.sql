@@ -48,12 +48,12 @@
 'Brand#11', '%BRUSHED%', 1, 2, 3, 4, 5, 6, 7, 8
 'Brand#11', 'STANDARD PLATED TIN', 1, 2, 3, 4, 5, 6, 7, 8
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'Brand#32', 'ECONOMY BURNISHED%', 11, 15, 34, 4, 33, 38, 7, 5
-'Brand#53', 'LARGE BRUSHED%', 23, 31, 26, 22, 32, 4, 44, 45
-'Brand#15', 'PROMO POLISHED%', 14, 12, 46, 22, 43, 47, 48, 28
-'Brand#51', 'MEDIUM BURNISHED%', 11, 16, 3, 2, 25, 43, 30, 29
-'Brand#25', 'STANDARD BRUSHED%', 24, 11, 13, 9, 44, 46, 38, 25
-'Brand#21', 'STANDARD POLISHED%', 35, 16, 12, 48, 47, 18, 30, 5
-'Brand#24', 'LARGE PLATED%', 11, 38, 32, 6, 36, 4, 37, 24
-'Brand#33', 'MEDIUM ANODIZED%', 11, 37, 32, 30, 23, 3, 41, 20
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'Brand#13', 'LARGE PLATED%', 22, 25, 45, 13, 1, 32, 2, 5
+'Brand#22', 'PROMO BURNISHED%', 26, 36, 32, 41, 11, 15, 22, 30
+'Brand#51', 'ECONOMY ANODIZED%', 2, 43, 7, 11, 32, 30, 22, 33
+'Brand#34', 'MEDIUM PLATED%', 45, 29, 11, 16, 14, 19, 2, 43
+'Brand#55', 'STANDARD POLISHED%', 46, 40, 25, 43, 6, 23, 9, 41
+'Brand#43', 'SMALL BRUSHED%', 1, 18, 11, 25, 46, 14, 36, 12
+'Brand#35', 'STANDARD PLATED%', 8, 14, 34, 45, 9, 44, 10, 15
+'Brand#12', 'ECONOMY POLISHED%', 48, 34, 28, 44, 31, 5, 37, 22

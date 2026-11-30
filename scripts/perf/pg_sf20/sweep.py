@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Postgres read-only sweep: plain Postgres vs the stateful (aux) accelerators, per TPC-H query (SF20) or, with
 --workload sec_edgar, per SEC-EDGAR query.  Reuses eval/compare/run_sql_backend.py (connections, answer comparison)
-and run_compare.py (parameter draws) from the repo read-only; the baseline text is workloads/tpch/qN.sql (the kit
+and run_compare.py (parameter draws) from the repo read-only; the baseline text is workloads/tpch/queries/qN.sql (the kit
 text used by that module is gone), or for SEC-EDGAR the $n baseline of eval/compare/sec_edgar_params.py.
 
 Per query: stop the shard workers (so the build is cold), then for REPEATS fresh random draws x SETS parameter sets:
@@ -23,7 +23,7 @@ import sec_edgar_params  # noqa: E402
 
 
 def kit_sql(q):
-    t = open(os.path.join(REPO, "workloads", "tpch", f"q{q}.sql")).read()
+    t = open(os.path.join(REPO, "workloads", "tpch", "queries", f"q{q}.sql")).read()
     return "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("--")).strip().rstrip(";")
 
 

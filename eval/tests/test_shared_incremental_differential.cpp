@@ -80,13 +80,13 @@ std::vector<int> RunWorkload(const std::string &db_path, const std::string &work
 //   "-" skips that workload.
 // ctest runs the two workloads as separate tests. The TPC-H one gets a
 // tpch_test DB freshly built from workloads/tpch/test_db_subset.sql (fixture
-// make_tpch_test_db), whose seeds give every query's probe_select a row.
+// scripts/make_test_db.py), whose seeds give every query's probe_select a row.
 // Both DBs are copied into a private scratch dir first: the probes write, and
 // the source files are shared with other runs.
 //
 // Exit 77 (skip) when a DB is missing, or when every query passed except
 // SEC-EDGAR queries the SEC test DB has no probe rows for: the DB lacks their
-// seed data (ctest rebuilds it from SF3 via the sec_edgar_test_db fixture; or run scripts/create_sec_edgar_test_db.py).
+// seed data (ctest rebuilds it from SF3 via the sec_edgar_test_db fixture; or run scripts/make_test_db.py).
 int main(int argc, char **argv) {
   namespace ts = accelerator_codegen::test_support;
   try {
@@ -124,7 +124,7 @@ int main(int argc, char **argv) {
                    "probe_select of:"
                 << gaps
                 << "\n  The DB lacks those queries' seed data; regenerate it with "
-                   "scripts/create_sec_edgar_test_db.py from a populated SEC-EDGAR DB.\n";
+                   "scripts/make_test_db.py from a populated SEC-EDGAR DB.\n";
       return kSkipReturnCode;
     }
     return 0;

@@ -13,7 +13,7 @@
 #   every table whole); a <query>.nullable-params its NULL-able parameters
 #   (numbers, comma separated).  A <query>.flags holds extra
 #   sql2verus flags (e.g. --engine E).  Suite `queries`: the production queries with declared
-#   inputs (workloads/tpch/<q>.inputs), each expected ok.
+#   inputs (accelerators/tpch/<q>/verus_kit/q.inputs), each expected ok.
 #   scripts/test_sql2verus.sh [-j N] [suite ...]      (default: all suites)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,13 +34,19 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 one() { # suite query expectation...
   local suite=$1 q=$2; shift 2; local want="$*"
   local d="$WORK/$suite/$q"; mkdir -p "$d"
-  local dir="$T/tests/$suite" schema
-  if [ "$suite" = queries ]; then dir="$ROOT/workloads/tpch"; schema="$dir/schema.sql"; else schema="$dir/schema.sql"; fi
-  local inp=(); [ -f "$dir/$q.inputs" ] && inp=(--inputs "$dir/$q.inputs")
-  [ -f "$dir/$q.nullable-params" ] && inp+=(--nullable-params "$(cat "$dir/$q.nullable-params")")
+  local dir="$T/tests/$suite" schema sql inputs
+  schema="$dir/schema.sql"; sql="$dir/$q.sql"; inputs="$dir/$q.inputs"
+  if [ "$suite" = queries ]; then
+    schema="$ROOT/workloads/tpch/schema.sql"; sql="$ROOT/workloads/tpch/queries/$q.sql"; inputs="$ROOT/accelerators/tpch/$q/verus_kit/q.inputs"
+  fi
+  local inp=(); [ -f "$inputs" ] && inp=(--inputs "$inputs")
+  if [ "$suite" = queries ]; then  # the NULL-able parameters the workload declares
+    local nullable; nullable=$(python3 -c 'import sys,yaml; w=yaml.safe_load(open(sys.argv[1]))["queries"][int(sys.argv[2][1:])]["parameters"]; print(",".join(str(i) for i,p in enumerate(w,1) if p.get("nullable")))' "$ROOT/workloads/tpch/workload.yaml" "$q")
+    [ -z "$nullable" ] || inp+=(--nullable-params "$nullable")
+  elif [ -f "$dir/$q.nullable-params" ]; then inp+=(--nullable-params "$(cat "$dir/$q.nullable-params")"); fi
   [ -f "$dir/$q.flags" ] && inp+=($(cat "$dir/$q.flags"))
   local out ok=0
-  run() { "$BIN" --schema "$schema" --query "$dir/$q.sql" --out "$d/gen_spec.rs" "${inp[@]}" \
+  run() { "$BIN" --schema "$schema" --query "$sql" --out "$d/gen_spec.rs" "${inp[@]}" \
             --obligations "$d/gen_obligations.rs" --kernel-stub "$d/kernel.rs" --world "$d/gen_world.rs" \
             --ffi "$d/gen_ffi.rs" --ffi-header "$d/q.h" --ffi-prefix tq "$@" 2>&1; }
   out=$(run --host-glue "$d/gen_glue.cpp" --accel-id "t_$q" --workload tpch --query-id 1) && ok=1
@@ -119,7 +125,7 @@ PY
 export -f one glue_check; export BIN T VERUS WORK ROOT
 for s in "${SUITES[@]}"; do
   if [ "$s" = queries ]; then
-    for f in "$ROOT"/workloads/tpch/*.inputs; do echo "queries $(basename "$f" .inputs) ok"; done
+    for f in "$ROOT"/accelerators/tpch/q*/verus_kit/q.inputs; do echo "queries $(basename "$(dirname "$(dirname "$f")")") ok"; done
   else
     grep -v '^#' "$T/tests/$s/expected.txt" | sed "s|^|$s |"
   fi

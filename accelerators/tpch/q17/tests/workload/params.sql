@@ -34,12 +34,12 @@
 'Bränd#23', 'WRAP BOX'
 'EDGE', 'BOUNDARY'
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'Brand#45', 'SM PACK'
-'Brand#33', 'SM CASE'
-'Brand#42', 'MED PKG'
-'Brand#11', 'JUMBO CAN'
-'Brand#52', 'MED BAG'
-'Brand#52', 'JUMBO BAG'
-'Brand#15', 'SM PACK'
-'Brand#43', 'JUMBO BOX'
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'Brand#54', 'JUMBO PKG'
+'Brand#52', 'JUMBO PKG'
+'Brand#15', 'WRAP JAR'
+'Brand#42', 'JUMBO PKG'
+'Brand#51', 'WRAP CAN'
+'Brand#13', 'LG DRUM'
+'Brand#42', 'MED JAR'
+'Brand#35', 'JUMBO BOX'

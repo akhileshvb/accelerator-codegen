@@ -372,12 +372,12 @@
 'UNITED STATES ', 'CHINA'
 'AAAAAAAAAAAAAAAAAAAAAAAAA', 'ZZZZZZZZZZZZZZZZZZZZZZZZZ'
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'MOZAMBIQUE', 'GERMANY'
-'MOROCCO', 'CHINA'
-'ROMANIA', 'ETHIOPIA'
-'CHINA', 'ALGERIA'
-'ALGERIA', 'JORDAN'
-'PERU', 'MOROCCO'
-'KENYA', 'ROMANIA'
-'JORDAN', 'SAUDI ARABIA'
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'CHINA', 'PERU'
+'UNITED STATES', 'ROMANIA'
+'SAUDI ARABIA', 'ALGERIA'
+'MOZAMBIQUE', 'PERU'
+'BRAZIL', 'UNITED KINGDOM'
+'RUSSIA', 'IRAQ'
+'SAUDI ARABIA', 'JORDAN'
+'INDIA', 'KENYA'

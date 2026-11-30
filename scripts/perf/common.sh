@@ -23,7 +23,7 @@ print(n)' "$CORES")
   export ACCEL_AUX_MAINT_THREADS=${MAINT_THREADS:-$N}
   export WORK=${WORK:-/flash1/akhilvb/tpch/work}
   RUN="taskset -c $CORES python3 $TREE/eval/compare/run_compare.py"
-  grep -q -- "--baseline-sql-dir" "$TREE/eval/compare/run_compare.py" && SQLDIR_FLAG="--baseline-sql-dir $TREE/workloads/tpch" || SQLDIR_FLAG=""
+  grep -q -- "--baseline-sql-dir" "$TREE/eval/compare/run_compare.py" && SQLDIR_FLAG="--baseline-sql-dir $TREE/workloads/tpch/queries" || SQLDIR_FLAG=""
 }
 
 # Writes the run's thread settings next to its results (<out>/thread_settings.txt).

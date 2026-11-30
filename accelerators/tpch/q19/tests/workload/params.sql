@@ -46,12 +46,12 @@
 'Zero#19', 0, 'Missing#19', 10, 'Missing#19', 20
 'Zero#19', 9999999999990, 'Missing#19', 10, 'Missing#19', 20
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'Brand#24', 3, 'Brand#21', 13, 'Brand#43', 23
-'Brand#24', 2, 'Brand#51', 12, 'Brand#44', 30
-'Brand#45', 8, 'Brand#55', 12, 'Brand#22', 24
-'Brand#15', 10, 'Brand#31', 14, 'Brand#45', 30
-'Brand#11', 1, 'Brand#12', 14, 'Brand#45', 24
-'Brand#31', 7, 'Brand#15', 11, 'Brand#14', 30
-'Brand#52', 4, 'Brand#54', 16, 'Brand#12', 24
-'Brand#35', 9, 'Brand#55', 14, 'Brand#34', 21
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'Brand#14', 2, 'Brand#32', 10, 'Brand#55', 27
+'Brand#21', 5, 'Brand#23', 11, 'Brand#42', 20
+'Brand#31', 4, 'Brand#52', 16, 'Brand#23', 21
+'Brand#54', 7, 'Brand#42', 17, 'Brand#33', 30
+'Brand#42', 1, 'Brand#32', 13, 'Brand#21', 24
+'Brand#55', 8, 'Brand#24', 14, 'Brand#42', 27
+'Brand#14', 5, 'Brand#53', 14, 'Brand#41', 25
+'Brand#43', 1, 'Brand#23', 14, 'Brand#54', 24

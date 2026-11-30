@@ -9,12 +9,12 @@
 'green'
 '%zzzz%'
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'%salmon%'
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'%ghost%'
+'%orange%'
+'%peru%'
 '%thistle%'
-'%snow%'
-'%deep%'
-'%firebrick%'
-'%medium%'
-'%black%'
-'%cream%'
+'%brown%'
+'%pale%'
+'%wheat%'
+'%honeydew%'

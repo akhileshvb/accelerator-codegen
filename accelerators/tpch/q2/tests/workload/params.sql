@@ -74,12 +74,12 @@
 1, 'STANDARD%', 'AFRICA'
 1, 'ECONOMY ANODIZED BRASS', 'AFRICA'
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-38, '%BRASS', 'MIDDLE EAST'
-41, '%BRASS', 'ASIA'
-34, '%NICKEL', 'ASIA'
-35, '%BRASS', 'EUROPE'
-29, '%BRASS', 'EUROPE'
-16, '%STEEL', 'AFRICA'
-46, '%COPPER', 'ASIA'
-41, '%STEEL', 'MIDDLE EAST'
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+39, '%COPPER', 'ASIA'
+5, '%COPPER', 'AMERICA'
+27, '%TIN', 'EUROPE'
+39, '%COPPER', 'MIDDLE EAST'
+19, '%BRASS', 'AMERICA'
+12, '%TIN', 'AFRICA'
+48, '%TIN', 'EUROPE'
+9, '%TIN', 'ASIA'

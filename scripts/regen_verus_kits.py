@@ -17,10 +17,10 @@ as VERUS_CRATE_ROOT).  Everything else sql2verus generates must come out the sam
 engine's spec has extra conditions (e.g. float_safe): then crate/src/<engine>/gen_obligations.rs too.
 
 --update: these kits' gen_spec.rs and gen_obligations.rs are rewritten too (a spec change approved
-on purpose: the kernel then has to be re-proved).  A query with workloads/<bench>/<q>.nullable-params
+on purpose: the kernel then has to be re-proved).  A parameter declared `nullable: true` in workloads/<bench>/workload.yaml
 (parameter numbers, comma separated) gets sql2verus --nullable-params.
 
-<inputs dir> (default workloads/<bench>) holds the kernel inputs of each query as q<N>.inputs (the files the kits'
+<inputs dir> (default: each kit's accelerators/<bench>/q<N>/verus_kit/q.inputs) holds the kernel inputs of each query as q<N>.inputs (the files the kits'
 gen_obligations.rs were generated from).  Host glue (glue.cpp) is written per kit, not
 generated.
 """
@@ -31,6 +31,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -60,7 +62,7 @@ def main() -> int:
         update = set(argv[1].split(","))
         argv = argv[2:]
     binary, schema = argv[0], pathlib.Path(argv[1])
-    inputs = ROOT / "workloads" / bench
+    inputs = None  # default: accelerators/<bench>/<q>/verus_kit/q.inputs
     if argv[2:3] and not re.fullmatch(r"q\d+", argv[2]):
         inputs = pathlib.Path(argv[2])
         argv = argv[:2] + argv[3:]
@@ -73,11 +75,12 @@ def main() -> int:
         src = kit / "crate" / "src"
         with tempfile.TemporaryDirectory(dir="/dev/shm") as t:
             t = pathlib.Path(t)
-            has_inputs = (inputs / f"{q}.inputs").exists()  # none: every table whole
+            kept = (inputs / f"{q}.inputs") if inputs else ROOT / "accelerators" / bench / q / "verus_kit" / "q.inputs"
+            has_inputs = kept.exists()  # none: every table whole
             if has_inputs:
-                shutil.copy2(inputs / f"{q}.inputs", t / "q.inputs")  # the name gen_obligations.rs records
+                shutil.copy2(kept, t / "q.inputs")  # the name gen_obligations.rs records
             cmd = [binary, "--engine", engine, "--schema", schema,
-                   "--query", ROOT / f"workloads/{bench}/{q}.sql", "--out", t / "gen_spec.rs",
+                   "--query", ROOT / f"workloads/{bench}/queries/{q}.sql", "--out", t / "gen_spec.rs",
                    "--obligations", t / "gen_obligations.rs",
                    "--kernel-stub", t / "kernel_stub.rs", "--world", t / "gen_world.rs",
                    "--ffi", t / "gen_ffi.rs", "--ffi-header", t / f"{name}_verus.h",
@@ -86,9 +89,9 @@ def main() -> int:
                 cmd += ["--inputs", t / "q.inputs"]
             if not (kit / "glue.cpp").exists():  # a new kit: the derived host glue as its start
                 cmd += ["--host-glue", t / "glue.cpp", "--query-id", n, "--accel-id", name, "--workload", bench]
-            nullable = ROOT / f"workloads/{bench}/{q}.nullable-params"
-            if nullable.exists():
-                cmd += ["--nullable-params", nullable.read_text().strip()]
+            declared = yaml.safe_load((ROOT / "workloads" / bench / "workload.yaml").read_text())["queries"][int(n)]["parameters"]
+            if nullable := [str(i) for i, p in enumerate(declared, 1) if p.get("nullable")]:
+                cmd += ["--nullable-params", ",".join(nullable)]
             r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
             if r.returncode != 0:
                 print(f"{q}: sql2verus failed\n{r.stderr[-1500:]}")

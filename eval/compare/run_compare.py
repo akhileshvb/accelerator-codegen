@@ -31,7 +31,7 @@
               back); reports Power@Size, Throughput@Size and QphH@Size.
 
 Both compare against the same DuckDB query: the TPC-H text the Verus kits
-implement, with the same parameters (gen_tpch_params.py).  Known differences:
+implement, with the same parameters (eval/harness/gen_params.py, the domains of workloads/<bench>/workload.yaml).  Known differences:
 the C++ Q18 accelerator keeps LIMIT 100 and the C++ Q21 accelerator drops it, so
 their answers are compared as sets and may report a row-count mismatch.
 
@@ -42,8 +42,8 @@ their answers are compared as sets and may report a row-count mismatch.
   python3 eval/compare/run_compare.py multi --readers 8 --seconds 120 --wps 5
   python3 eval/compare/run_compare.py tpch --streams 3 --runs 3 --systems "cpp verus"
   python3 eval/compare/run_compare.py summary <out_dir>
-read also runs the SEC-EDGAR accelerators (--workload sec_edgar, systems cpp and verus): parameters from
-eval/bench/sec_edgar/params, baseline text from the sec_edgar_params module beside this file.
+read also runs any other workload's accelerators (--workload sec_edgar, systems cpp and verus): parameters and
+baseline text (the template, workloads/<bench>/queries/q<N>.sql) from its workload directory.
 Env defaults: DB=<repo>/../accelerator-codegen-duckdb/tpch_sf20.duckdb  WORK=/flash1/akhilvb/tpch/work (each run works on a copy of DB in WORK)
 """
 import argparse
@@ -55,7 +55,6 @@ import subprocess
 import sys
 import time
 
-import sec_edgar_params
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.join(ROOT, "eval", "compare")
@@ -68,10 +67,8 @@ SYSTEMS = {"cpp": {}, "verus": {"ACCEL_AUX_STORE": "verus_global"}, "verus_kit":
 
 
 def params(sets, seed, sf=20, workload="tpch", queries=()):
-    if workload == "sec_edgar":
-        return {str(q): sec_edgar_params.draw(q, sets, seed) for q in queries}
-    out = subprocess.run([sys.executable, os.path.join(HERE, "gen_tpch_params.py"), str(sets), str(seed), str(sf)],
-                         check=True, capture_output=True, text=True).stdout
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "eval", "harness", "gen_params.py"), workload, str(sets), str(seed),
+                          "--sf", str(sf), "--query", *map(str, queries)], check=True, capture_output=True, text=True).stdout
     return json.loads(out)["queries"]
 
 
@@ -95,7 +92,7 @@ def cases_file(work, q, system, spec, rep=0):
     path = os.path.join(work, f"cases_q{q}_{system}_r{rep}.tsv")
     with open(path, "w") as f:
         for s in spec["sets"]:
-            f.write((s["cpp"] if system in ("cpp", "stateless") else s["verus"]) + "\t" + s["verus"] + "\n")
+            f.write(s["args"] + "\t" + s["args"] + "\n")
     return path
 
 
@@ -165,9 +162,7 @@ def cmd_read(a):
     one record per repetition, with its own geomean speedup, under read_q<N>_<system>_r<k>.json."""
     log = os.path.join(a.out, "read.log")
     reps = draws(a)
-    sql_dir = a.baseline_sql_dir
-    if a.workload == "sec_edgar":  # the baseline text is generated from the parameter specs
-        sql_dir = sec_edgar_params.write_baselines(os.path.join(a.work, "sec_edgar_baseline"), a.queries)
+    sql_dir = a.baseline_sql_dir or os.path.join(ROOT, "workloads", a.workload, "queries")
     for q in a.queries:
         for system in a.systems:
             accel, base = ids(q, system, sql_dir, a.workload)
@@ -178,7 +173,7 @@ def cmd_read(a):
                     sets = spec[str(q)]["sets"]
                     spans.append((k, seed, sum(n for _, _, _, n in spans), len(sets)))
                     for st in sets:
-                        f.write((st["cpp"] if system == "cpp" else st["verus"]) + "\t" + st["verus"] + "\n")
+                        f.write(st["args"] + "\t" + st["args"] + "\n")
             # reads do not write; one copy per run keeps the WAL and catalog untouched
             db = fresh_copy(a.db, a.work, f"cmp_read_q{q}_{system}.duckdb") if a.copy else a.db
             print(f"read q{q} {system} ({len(reps)} draws) {time.strftime('%T')}", flush=True)
@@ -186,7 +181,7 @@ def cmd_read(a):
             if a.copy:
                 drop(db)
             for k, seed, first, n in spans:
-                out = dict(r, query=q, system=system, rep=k, seed=seed, note=reps[k][2][str(q)]["note"])
+                out = dict(r, query=q, system=system, rep=k, seed=seed)
                 if "error" not in r:
                     cases = r["cases"][first:first + n]
                     logs = [math.log(c["base_us"] / max(c["accel_us"], 1.0)) for c in cases]
@@ -319,7 +314,7 @@ def cmd_tpch(a):
             with open(path, "w") as f:
                 for spec in drawn:
                     st = spec[str(q)]["sets"][0]
-                    f.write((st["cpp"] if system in ("cpp", "stateless") else st["verus"]) + "\t" + st["verus"] + "\n")
+                    f.write(st["args"] + "\t" + st["args"] + "\n")
             lines.append(f"{accel}\t{base_kit}\t{path}\n")
         spec_path = os.path.join(a.work, f"tpch_{name}.tsv")
         with open(spec_path, "w") as f:
@@ -649,8 +644,8 @@ def main():
         p.add_argument("--bin", default=os.path.join(ROOT, "build-verus-duckdb", "aux_compare"))
         p.add_argument("--queries", default=" ".join(map(str, range(1, 23))))
         p.add_argument("--systems", default="cpp verus")
-        p.add_argument("--baseline-sql-dir", default=os.path.join(ROOT, "workloads", "tpch"),
-                       help="the DuckDB baseline's queries, <dir>/q<N>.sql; '' = the Verus kits' own text (needs the kits built in)")
+        p.add_argument("--baseline-sql-dir", default="",
+                       help="the DuckDB baseline's queries, <dir>/q<N>.sql (default: workloads/<workload>/queries)")
         p.add_argument("--sets", type=int, default=8, help="TPC-H parameter sets per query")
         p.add_argument("--seed", type=int, default=None,
                        help="base seed of the parameter draws (default: a fresh random one, recorded in seeds.json)")
@@ -728,8 +723,7 @@ def main():
     t.add_argument("--no-check", dest="check", action="store_false",
                    help="do not compare the power test's accelerator answers with DuckDB's (untimed)")
     t.set_defaults(timeout=12 * 3600)
-    sub.choices["read"].add_argument("--workload", choices=("tpch", "sec_edgar"), default="tpch",
-                                     help="sec_edgar: --db is the SEC-EDGAR database; --baseline-sql-dir is ignored")
+    sub.choices["read"].add_argument("--workload", default="tpch", help="a directory under workloads/; --db is its database")
     s = sub.add_parser("summary")
     s.add_argument("out")
     a = ap.parse_args()
