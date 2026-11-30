@@ -1,4 +1,8 @@
 {
-  "environment": {"ACCEL_DUCKDB_ROOT": "/home/akhilvb/duckdb-dbcapture"},
-  "base_sources": ["backends/{engine}"]
+  "base_sources": [
+    "backends/{engine}"
+  ],
+  "inputs": [
+    "ACCEL_DUCKDB_ROOT"
+  ]
 }

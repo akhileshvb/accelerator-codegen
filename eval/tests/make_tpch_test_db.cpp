@@ -1,5 +1,5 @@
 // Builds the small TPC-H test database (workloads/tpch/test_db_subset.sql)
-// from a TPC-H source database: what scripts/create_tpch_test_db.py does,
+// from a TPC-H source database: what scripts/setup_tpch_test_db.sh does,
 // without Python. ctest runs it as a fixture so the tests that need the subset
 // get a fresh, private copy in the build dir instead of a shared file that may
 // be stale or modified by other runs.

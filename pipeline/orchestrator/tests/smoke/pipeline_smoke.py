@@ -35,13 +35,15 @@ import time
 from pathlib import Path
 
 import yaml
+from accel_pipeline.config import read_repo_dotenv
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import smoke_report  # noqa: E402
 SOURCE_ROOT = HERE.parents[3]
-SMOKE_HOME = Path(os.environ.get("ACCEL_SMOKE_HOME", f"/flash1/{os.environ.get('USER', 'smoke')}/smoke"))
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "accel"
+SMOKE_HOME = Path(os.environ.get("ACCEL_SMOKE_HOME") or STATE_HOME / "smoke")
 KEEP_RUNS = 3  # a full run is ~7 GB; older runs are deleted when a new one starts
 STAGES = ("analysis", "test_suite", "implementation", "optimization", "audit")
 GIT = ["git", "-c", "user.name=smoke", "-c", "user.email=smoke@localhost"]
@@ -82,17 +84,21 @@ def read_fixture(*parts: str) -> dict:
 
 
 def run_inputs(engine: str, workload: dict) -> dict[str, str]:
-    """The machine's inputs of a run: the engine's and the workload's environment variables (each overridable by the
-    real environment; a value that names a path must exist). Data, not code: see fixtures/engines and fixtures/<workload>."""
-    env: dict[str, str] = {}
-    for source in (read_fixture("engines", f"{engine}.json"), workload):
-        for key, default in source.get("environment", {}).items():
-            env[key] = os.environ.get(key, default)
-    for key, default in workload.get("databases", {}).items():
-        env[key] = os.environ.get(key, default)
-    missing = [f"{k}={v}" for k, v in env.items() if v.startswith("/") and not Path(v).exists()]
+    """The machine's inputs of a run: the engine's and the workload's constants, and the paths they name (`inputs`,
+    `databases`), which come from the environment or the source repository's .env and must exist (scripts/bootstrap.sh
+    makes them and prints the lines). Data, not code: see fixtures/engines and fixtures/<workload>."""
+    sources = (read_fixture("engines", f"{engine}.json"), workload)
+    env: dict[str, str] = {key: value for source in sources for key, value in source.get("environment", {}).items()}
+    dotenv = read_repo_dotenv(SOURCE_ROOT)
+    paths = [key for source in sources for key in (*source.get("inputs", []), *source.get("databases", []))]
+    missing = []
+    for key in paths:
+        env[key] = os.environ.get(key) or dotenv.get(key, "")
+        if not env[key] or not Path(env[key]).exists():
+            missing.append(f"{key}={env[key]!r}")
     if missing:
-        raise EnvironmentUnavailable(f"missing: {', '.join(missing)}")
+        raise EnvironmentUnavailable(f"missing: {', '.join(missing)}: run scripts/bootstrap.sh <benchmark> <engine> and "
+                                     "put the lines it prints in .env or the environment")
     return env
 
 
@@ -176,7 +182,7 @@ def new_tree(base: Path, work: Path, workload: dict, env: dict[str, str]) -> Pat
     run(["rsync", "-a", "--exclude=.git", f"{base}/", f"{tree}/"])
     run(["rsync", "-a", f"{cached_venv(base)}/", f"{tree}/pipeline/orchestrator/.venv/"])
     (tree / ".data").mkdir()
-    for key in workload.get("databases", {}):
+    for key in workload.get("databases", []):
         shutil.copyfile(env[key], tree / ".data" / Path(env[key]).name)
     use_tree_databases(tree, workload, env)
     run(["git", "init", "-q"], cwd=tree)
@@ -187,7 +193,7 @@ def new_tree(base: Path, work: Path, workload: dict, env: dict[str, str]) -> Pat
 
 def use_tree_databases(tree: Path, workload: dict, env: dict[str, str]) -> None:
     """Point `env` at the tree's own copies of the databases (a resumed run reuses them)."""
-    for key in workload.get("databases", {}):
+    for key in workload.get("databases", []):
         env[key] = str(tree / ".data" / Path(env[key]).name)
 
 

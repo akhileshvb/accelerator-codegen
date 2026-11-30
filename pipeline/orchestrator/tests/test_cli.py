@@ -212,6 +212,17 @@ def test_codex_line_with_a_missing_compact_prompt_file_is_reported(probe):
     assert any("does not exist" in p for p in cli.codex_line(missing))
 
 
+def test_database_files_of_another_storage_version_are_reported(probe, tmp_path, monkeypatch):
+    spec = {"magic": "DUCK", "versions": [64]}
+    monkeypatch.setattr(cli, "host_info", lambda *args: {"db_file": spec})
+    files = {name: tmp_path / name for name in ("good", "bad")}
+    for version, path in zip((64, 999), files.values()):
+        path.write_bytes(bytes(8) + b"DUCK" + version.to_bytes(4, "little"))
+    cfg = replace(probe.cfg, engine_name="eng", datasets=files)
+    problems = cli.database_files(replace(probe, cfg=cfg))
+    assert len(problems) == 1 and "bad" in problems[0] and "999" in problems[0]
+
+
 def test_gate_writers_of_this_repository_paste_no_log_text(probe):
     assert cli.gate_writers(probe) == []
 

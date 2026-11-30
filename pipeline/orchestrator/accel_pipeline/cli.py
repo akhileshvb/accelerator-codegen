@@ -725,6 +725,25 @@ def test_database(probe: Probe) -> list[str]:
     return [f"test database {d} holds no tables" for d in (cuts.subset, cuts.tiny) if not any(Path(d).glob("*.tbl"))]
 
 
+def database_files(probe: Probe) -> list[str]:
+    """The dataset database files are in the format the engine reads (the `info` verb's db_file: magic and storage
+    version): a file written by another library version fails late, in a gate that opens it."""
+    info = host_info(probe.cfg.repo_root, probe.cfg.engine_name, Path(probe.cfg.build_dir)) if probe.cfg.engine_name else None
+    spec = (info or {}).get("db_file")
+    problems = []
+    for key, path in probe.cfg.datasets.items():
+        if not spec or not path.is_file():
+            continue
+        head = path.read_bytes()[:16]
+        if head[8:12] != spec["magic"].encode():
+            continue
+        version = int.from_bytes(head[12:16], "little")
+        if version not in spec["versions"]:
+            problems.append(f"{key} ({path}) has storage version {version}, the engine reads {spec['versions']}: it was written by "
+                            "another library; recreate it with the engine's own binary (FORCE=1 scripts/bootstrap.sh)")
+    return problems
+
+
 PLACEHOLDER = re.compile(r"\$(\d+)")
 
 
@@ -762,9 +781,9 @@ def workload(probe: Probe) -> list[str]:
     if wl.get("workload_kind") == "aux_state" and not ((wl.get("aux_bench_sweep") or {}).get("suites") or wl.get("aux_bench_suites")):
         problems.append("the workload names no write suite: set aux_bench_sweep.suites in its workload config")
     if wl.get("dataset_key") and not wl.get("dataset_db"):
-        problems.append(f"dataset {wl['dataset_key']!r} has no `datasets:` entry in the pipeline config, or its environment variable is unset")
+        problems.append(f"dataset {wl['dataset_key']!r} has no `datasets:` entry in the pipeline config, or its environment variable is unset (scripts/bootstrap.sh prints the values to put in .env)")
     elif wl.get("dataset_db") and not Path(wl["dataset_db"]).exists():
-        problems.append(f"the source database {wl['dataset_db']} does not exist")
+        problems.append(f"the source database {wl['dataset_db']} does not exist (scripts/bootstrap.sh creates it)")
     return problems
 
 
@@ -816,6 +835,7 @@ CHECKS: dict[str, Check] = {
     "mcp_server": mcp_server,
     "gate_writers": gate_writers,
     "workload": workload,
+    "database_files": database_files,
     "test_database": test_database,
     "tsan_build": tsan_build,
     "prompts": prompts,

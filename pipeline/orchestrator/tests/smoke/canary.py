@@ -8,7 +8,7 @@ of the scripted agent: the run to read before a big one (20-30 min, about $1 for
 <work>/TIMELINE.md (where the wall time and the money went) and exits with the pipeline's status.
 
 The key comes from $OPENROUTER_API_KEY or the source repository's .env. With --probe-models each model first has
-to complete one tiny tool-calling turn (preflight --models). Paths: $ACCEL_CANARY_HOME (default /flash1/$USER/canary),
+to complete one tiny tool-calling turn (preflight --models). Paths: $ACCEL_CANARY_HOME (default ~/.local/state/accel/canary),
 the smoke test's inputs (ACCEL_SMOKE_HOME, the fixture's databases and dataset).
 """
 
@@ -31,7 +31,8 @@ import verus_run  # noqa: E402
 
 from accel_pipeline import layout  # noqa: E402
 
-CANARY_HOME = Path(os.environ.get("ACCEL_CANARY_HOME", f"/flash1/{os.environ.get('USER', 'canary')}/canary"))
+STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "accel"
+CANARY_HOME = Path(os.environ.get("ACCEL_CANARY_HOME") or STATE_HOME / "canary")
 
 
 def api_key() -> str:

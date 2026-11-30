@@ -1,7 +1,7 @@
 -- Small TPC-H subset for fast shared-interface tests (tpch_test.duckdb).
 --
 -- Run in a fresh DuckDB database with the source (SF1) database attached
--- read-only as `src`. Built by scripts/create_tpch_test_db.py and, for ctest,
+-- read-only as `src`. Built by scripts/setup_tpch_test_db.sh and, for ctest,
 -- by make_tpch_test_db (eval/tests/make_tpch_test_db.cpp) into the build dir.
 --
 -- seed_lineitems picks lineitems that give each shared query's catalog probe

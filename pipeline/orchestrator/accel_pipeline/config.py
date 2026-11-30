@@ -311,9 +311,9 @@ def _strip_quotes(value: str) -> str:
     return value
 
 
-def load_repo_dotenv(repo_root: Path) -> Path | None:
-    """Load `.env` then `.env.local` from repo_root. Returns path loaded, if any."""
-    loaded: Path | None = None
+def read_repo_dotenv(repo_root: Path) -> dict[str, str]:
+    """The assignments of `.env`, then `.env.local`, in repo_root (the later file wins)."""
+    values: dict[str, str] = {}
     for name in (".env", ".env.local"):
         path = repo_root / name
         if not path.is_file():
@@ -324,16 +324,18 @@ def load_repo_dotenv(repo_root: Path) -> Path | None:
                 continue
             if line.startswith("export "):
                 line = line[len("export ") :].strip()
-            if "=" not in line:
-                continue
             key, _, value = line.partition("=")
-            key = key.strip()
-            if not key:
-                continue
-            if not os.environ.get(key):  # set and non-empty in the environment wins
-                os.environ[key] = _strip_quotes(value)
-        loaded = path
-    return loaded
+            if key.strip() and _:
+                values[key.strip()] = _strip_quotes(value)
+    return values
+
+
+def load_repo_dotenv(repo_root: Path) -> Path | None:
+    """Load `.env` then `.env.local` from repo_root. Returns path loaded, if any."""
+    for key, value in read_repo_dotenv(repo_root).items():
+        if not os.environ.get(key):  # set and non-empty in the environment wins
+            os.environ[key] = value
+    return next((p for p in (repo_root / ".env.local", repo_root / ".env") if p.is_file()), None)
 
 
 # ---- loading default.yaml and models.yaml -----------------------------------------------------

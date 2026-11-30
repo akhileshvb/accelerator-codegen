@@ -897,7 +897,7 @@ def ensure_cut_datasets(cfg: PipelineConfig, workload: dict[str, Any], query: in
         return CutDatasets(Path(given), Path(given), {"source_rows": {}, "subset_rows": {}})
     source = Path(str(workload.get("dataset_dir") or os.environ.get("ACCEL_DATASET_DIR") or ""))
     if not source.is_dir() or not any(source.glob("*.tbl")):
-        raise CutError(f"no test databases: the dataset directory {str(source)!r} is missing or holds no .tbl files")
+        raise CutError(f"no test databases: the dataset directory {str(source)!r} is missing or holds no .tbl files (run scripts/bootstrap.sh <benchmark> <engine> and set the ACCEL_DATASET_DIR it prints)")
     bench = str(workload.get("benchmark_name") or "")
     destination = Path(f"{cfg.build_dir}.subset") / f"{bench}-q{query}-{_key(cfg, workload, query, source)}"
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -2377,7 +2377,7 @@ def ensure_dataset_loaded(workload: dict[str, Any], repo_root: Path, build_dir: 
     if not host_script(repo_root, engine).is_file():
         return f"no host.sh for engine {engine!r}"
     if not dataset_dir:
-        return "no dataset directory (workload dataset_dir or ACCEL_DATASET_DIR)"
+        return "no dataset directory (workload dataset_dir or ACCEL_DATASET_DIR): run scripts/bootstrap.sh <benchmark> <engine> and set the ACCEL_DATASET_DIR it prints"
     schema = repo_root / workload_schema_sql(str(workload.get("dataset_benchmark") or workload.get("benchmark_name") or ""))
     try:
         for verb, args in (("up", ()), ("load", (str(schema),))):
