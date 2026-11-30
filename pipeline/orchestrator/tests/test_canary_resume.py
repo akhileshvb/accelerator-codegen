@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "smoke"))
 import canary  # noqa: E402
-from accel_pipeline import cli  # noqa: E402
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -45,6 +45,7 @@ def test_resume_takes_the_pipelines_files_from_the_base_and_keeps_the_runs_own(t
 
 
 def test_the_model_probe_is_a_command_the_cli_parses(tmp_path):
-    module, *argv = canary.probe_args("tpch_q3_aux", 3, "duckdb", tmp_path / "models.yaml")
-    args = cli.build_parser().parse_args(argv)
-    assert module == "accel_pipeline.cli" and args.func is cli.cmd_check and args.models and args.only == ["live_models"]
+    """The probe's arguments reach `accel check`: it fails on the absent models file, not on its command line."""
+    proc = subprocess.run([sys.executable, "-m", *canary.probe_args("tpch_q3_aux", 3, "duckdb", tmp_path / "absent.yaml")],
+                          capture_output=True, text=True, cwd=Path(__file__).parents[1], env={**os.environ, "OPENROUTER_API_KEY": "x"})
+    assert "usage:" not in proc.stderr and "absent.yaml" in proc.stderr, proc.stderr[-2000:]

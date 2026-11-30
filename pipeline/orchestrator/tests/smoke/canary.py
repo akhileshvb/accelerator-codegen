@@ -37,7 +37,7 @@ CANARY_HOME = Path(os.environ.get("ACCEL_CANARY_HOME") or STATE_HOME / "canary")
 
 def probe_args(workload: str, query: int, engine: str, models: Path) -> list[str]:
     """`accel check --models` on the live models only: each must complete one tool-calling turn."""
-    return ["accel_pipeline.cli", "check", workload, "--query", str(query), "--engine", engine,
+    return ["accel_pipeline", "check", workload, "--query", str(query), "--engine", engine,
             "--models-config", str(models), "--models", "--only", "live_models"]
 
 
