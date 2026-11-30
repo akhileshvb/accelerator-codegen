@@ -4,21 +4,23 @@
 workload_kind: aux_state
 benchmark_name: tpch
 query_number: 21
-engines: [duckdb]
+engines: [duckdb, postgres]
 mode: verus
 reference_sql_path: workloads/tpch/instances/seed_1/21.sql
 parameters:
   - name: nation_name
     type: VARCHAR
 verus:
-  build_dir: build-verus-duckdb
   optimization:
     stage_budget_sec: 3600
     patience: 2
     min_attempts: 2
     hotspot_share: 0.5
+    min_improvement_pct: 1000     # a replayed kernel never improves: every attempt is rejected, patience ends the loop
     bench:
       reps: 3
       ops: 40
+      target_sec: 10
+      paired_rounds: 1
   gates:
     snapshot_writes: 100

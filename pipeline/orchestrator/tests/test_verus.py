@@ -451,3 +451,15 @@ def test_a_missing_verus_toolchain_says_how_to_install_it(tmp_path):
     ctx = _ctx(tmp_path)
     ctx.settings["verus_bin"] = str(tmp_path / "nowhere" / "verus")
     assert any("scripts/install_verus.sh" in p for p in checks.toolchain(ctx))
+
+
+def test_the_smoke_replay_has_every_agent_step_the_pipeline_calls(tmp_path):
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent / "smoke"))
+    from verus_replay import make_replay
+
+    replay = make_replay(REPO, "HEAD", "tpch", 21, tmp_path / "replay")
+    assert {p.name for p in replay.iterdir()} == set(actions.STAGE_TOOLS) - {"verus_kernel_advisor", "verus_kernel_fix"}
+    assert (replay / "verus_kernel/files/crate/src/kernel.rs").is_file()
+    assert not list((replay / "verus_kernel/files/crate/src").glob("gen_*"))

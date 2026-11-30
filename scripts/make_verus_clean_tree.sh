@@ -17,16 +17,27 @@
 # accelerators/prooflib and pipeline/verus/playbook are kept as they are at HEAD
 # (no seed snapshot is defined yet; reset them by hand if the run needs it).
 #
-# usage: scripts/make_verus_clean_tree.sh [--no-backends] <dest>   (dest must not exist)
+# --rev REV: export REV instead of HEAD. --no-env: do not copy this checkout's .env (the smoke test must not
+# be able to reach a model).
+#
+# usage: scripts/make_verus_clean_tree.sh [--no-backends] [--rev REV] [--no-env] <dest>   (dest must not exist)
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NO_BACKENDS=0
-if [[ "${1:-}" == "--no-backends" ]]; then NO_BACKENDS=1; shift; fi
-DEST="${1:?usage: make_verus_clean_tree.sh [--no-backends] <dest>}"
+NO_BACKENDS=0 REV=HEAD COPY_ENV=1
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --no-backends) NO_BACKENDS=1 ;;
+    --no-env) COPY_ENV=0 ;;
+    --rev) REV="${2:?--rev needs a revision}"; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+DEST="${1:?usage: make_verus_clean_tree.sh [--no-backends] [--rev REV] [--no-env] <dest>}"
 [[ -e "${DEST}" ]] && { echo "${DEST} exists" >&2; exit 1; }
 DEST="$(mkdir -p "${DEST}" && cd "${DEST}" && pwd)"
 
-git -C "${SRC}" archive HEAD | tar -x -C "${DEST}"
+git -C "${SRC}" archive "${REV}" | tar -x -C "${DEST}"
 cd "${DEST}"
 shopt -s nullglob
 # a benchmark's build.cmake and Verus world name the queries removed here (the pipeline regenerates both)
@@ -45,12 +56,12 @@ for l in build*; do
 done
 
 git init -q && git add -A && git -c user.name="clean tree" -c user.email="clean@localhost" \
-  commit -q -m "Clean tree: substrate + runtime backends + Verus seeds (exported from $(git -C "${SRC}" rev-parse --short HEAD))"
+  commit -q -m "Clean tree: substrate + runtime backends + Verus seeds (exported from $(git -C "${SRC}" rev-parse --short "${REV}"))"
 
-[[ -f "${SRC}/.env" ]] && cp "${SRC}/.env" .env
+(( COPY_ENV )) && [[ -f "${SRC}/.env" ]] && cp "${SRC}/.env" .env
 # the Verus binary, used in place (the sandbox mounts it): the pipeline reads VERUS_BIN from .env
 VERUS="${VERUS_BIN:-${SRC}/tools/verus/verus-x86-linux/verus}"
-[[ -x "${VERUS}" ]] || { echo "no Verus binary at ${VERUS} (set VERUS_BIN)" >&2; exit 1; }
+[[ -x "${VERUS}" ]] || { echo "no Verus binary at ${VERUS}: run scripts/install_verus.sh, or set VERUS_BIN" >&2; exit 1; }
 grep -q '^VERUS_BIN=' .env 2>/dev/null || echo "VERUS_BIN=${VERUS}" >> .env
 
 python3 -m venv pipeline/orchestrator/.venv
