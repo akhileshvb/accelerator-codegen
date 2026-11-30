@@ -27,19 +27,26 @@ for target in ${TARGETS}; do
   ninja "${target}" -j"${JOBS}"
 done
 
-cp -f accelerator_codegen_pg.so libaccelerator_codegen.so "${PG_LIB}/"
+# Install the module only when it changed: running backends and shard workers have the installed files mapped (the
+# files are replaced, not rewritten) and the workers run the old code, so they are stopped.
+installed="$(sha256sum accelerator_codegen_pg.so libaccelerator_codegen.so)"
+if [[ "$(cat "${PG_LIB}/.accel_installed" 2>/dev/null)" != "${installed}" ]]; then
+  psql -U postgres -d postgres -Atc "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'accel shard worker'" >/dev/null
+  cp --remove-destination accelerator_codegen_pg.so libaccelerator_codegen.so "${PG_LIB}/"
+  patchelf --set-rpath "${PG_LIB}" "${PG_LIB}/accelerator_codegen_pg.so" "${PG_LIB}/libaccelerator_codegen.so"
+  echo "${installed}" >"${PG_LIB}/.accel_installed"
+  echo "installed accelerator_codegen_pg.so into ${PG_LIB}"
+fi
 # Test-only modules, when a requested target depends on them.
 for module in accelerator_codegen_pg_writer_test accelerator_codegen_pg_scan_test; do
   for target in ${TARGETS}; do
     if ninja -t query "${target}" | grep -q "${module}\.so"; then
       ninja "${module}" -j"${JOBS}"
-      cp -f "${module}.so" "${PG_LIB}/"
+      cp --remove-destination "${module}.so" "${PG_LIB}/"
       patchelf --set-rpath "${PG_LIB}" "${PG_LIB}/${module}.so"
       break
     fi
   done
 done
-patchelf --set-rpath "${PG_LIB}" "${PG_LIB}/accelerator_codegen_pg.so" "${PG_LIB}/libaccelerator_codegen.so"
 ldconfig
 chown -R "${ACCEL_HOST_UID}:${ACCEL_HOST_GID}" /accel-build
-echo "installed accelerator_codegen_pg.so into ${PG_LIB}"

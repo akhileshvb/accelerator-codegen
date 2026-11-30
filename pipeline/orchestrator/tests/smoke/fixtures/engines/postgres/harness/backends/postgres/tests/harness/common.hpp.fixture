@@ -139,6 +139,8 @@ public:
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     name_ = "accel_h" + std::to_string(::getpid()) + "_" + std::to_string(stamp % 100000);
     Connection admin("postgres");
+    admin.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE backend_type = 'accel shard worker' "
+               "AND datname = '" + InstanceDatabase() + "'");  // a worker of the template's own (restarted on demand) blocks the copy
     for (int attempt = 0;; ++attempt) {  // the template must be idle while it is copied
       try {
         admin.Exec("CREATE DATABASE " + name_ + " TEMPLATE " + InstanceDatabase() + " STRATEGY file_copy");
