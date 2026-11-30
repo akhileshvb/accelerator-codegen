@@ -1,40 +1,47 @@
-#include "backends/duckdb/api/register.hpp"
-#include "eval/tests/test_support/cross_accel_helpers.hpp"
+// The query's accelerator beside every other registered one: answers stay exact when another accelerator fails. Usage: <query>.
+#include "backends/duckdb/tests/harness/common.hpp"
 
-#include <iostream>
-#include <stdexcept>
+namespace h = accelerator_codegen::duckdb_harness;
 
-#include "duckdb.hpp"
+namespace {
+std::string PrivateCopy(const std::string &source) {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto dest = h::TempDirectory() / ("accel_crossaccel_" + std::to_string(stamp) + ".duckdb");
+  std::filesystem::copy_file(source, dest, std::filesystem::copy_options::overwrite_existing);
+  if (std::filesystem::exists(source + ".wal")) std::filesystem::copy_file(source + ".wal", dest.string() + ".wal");
+  return dest.string();
+}
+}
 
 int main(int argc, char **argv) {
-	try {
-		if (argc == 2 && std::string(argv[1]) == "--help") {
-			std::cout << "usage: test_duckdb_cross_accel   (database: ACCEL_TPCH_DB)\n";
-			return EXIT_SUCCESS;
-		}
-		accelerator_codegen::test_support::EnableCrossAccelHybridMaintenance();
-		duckdb::DuckDB database(accelerator_codegen::test_support::CrossAccelMutableDatabasePath());
-		duckdb::Connection connection(database);
-		accelerator_codegen::RegisterAcceleratorFunctions(connection);
-		connection.Query("PRAGMA threads=1");
-
-		const auto queries = accelerator_codegen::test_support::CrossAccelTestQueries();
-		for (int query_num : queries) {
-			accelerator_codegen::test_support::BuildCrossAccelAux(connection, query_num);
-		}
-
-		accelerator_codegen::test_support::RequireCrossAccelCorrectness(connection, queries);
-
-		for (int query_num : queries) {
-			accelerator_codegen::test_support::ApplyInvalidatingWriterSql(connection, query_num);
-			accelerator_codegen::test_support::RequireCrossAccelQueryCorrectness(
-			    connection, query_num, "after_write_Q" + std::to_string(query_num));
-		}
-
-		std::cout << "test_duckdb_cross_accel passed\n";
-		return EXIT_SUCCESS;
-	} catch (const std::exception &ex) {
-		std::cerr << "test_duckdb_cross_accel failed: " << ex.what() << std::endl;
-		return EXIT_FAILURE;
-	}
+  try {
+    const int query = h::QueryArgument(argc, argv, "test_duckdb_cross_accel <query>");
+    if (query == 0) return 0;
+    const auto &entry = h::Lookup(query);
+    const auto path = PrivateCopy(h::DbPath());
+    auto database = h::OpenDatabase(path);
+    auto connection = h::Connect(*database);
+    h::Compare(*connection, entry, {}, "target accelerator");
+    std::size_t registered = 0;
+    for (const auto *aux : accelerator_codegen::aux_state::engine::duckdb::AuxQueries()) {
+      if (!aux || !aux->make_binding) continue;
+      const auto *candidate = accelerator_codegen::aux_state::engine::FindSharedQueryByAccelerator(aux->accelerator_id);
+      if (!candidate) continue;
+      try {
+        h::Query(*connection, h::SqlPair(*candidate).second);
+        ++registered;
+      } catch (const std::exception &) {
+        h::Compare(*connection, entry, {}, "target survives another accelerator failure");
+      }
+    }
+    h::Compare(*connection, entry, {}, "target survives cross-accelerator checks");
+    std::cout << "cross-accelerator isolation passed: " << registered << " registered accelerators checked\n";
+    database.reset();
+    std::filesystem::remove(path);
+    std::filesystem::remove(path + ".wal");
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << "cross-accelerator test failed: " << error.what() << '\n';
+    return 1;
+  }
 }

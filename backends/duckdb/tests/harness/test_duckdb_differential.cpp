@@ -1,3 +1,4 @@
+// Differential: the reference SQL and the accelerated path agree on the query's parameters, after point and suite writes, and (with ACCEL_SUITE_DIR) over the frozen test suite. Usage: <query>.
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #include "backends/duckdb/api/catalog/query_catalog.hpp"

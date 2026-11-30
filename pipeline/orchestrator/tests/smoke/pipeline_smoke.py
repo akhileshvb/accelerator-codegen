@@ -35,6 +35,7 @@ import time
 from pathlib import Path
 
 import yaml
+from accel_pipeline import layout
 from accel_pipeline.config import read_repo_dotenv
 
 HERE = Path(__file__).resolve().parent
@@ -114,20 +115,12 @@ def check_tools() -> None:
 # ---------------------------------------------------------------- the clean tree
 
 def make_base(rev: str, engine: str, workload: dict, env: dict[str, str], dest: Path) -> None:
-    """The clean tree of `rev` plus the engine's reference backend without its workload harnesses, which host_bootstrap
-    writes as it does on a clean tree (the build names any other source the backend still needs), committed as the
-    one baseline commit."""
-    from accel_pipeline import layout
-
+    """The clean tree of `rev` plus the engine's backend as the repository ships it, workload harnesses included (the
+    build names any other source the backend still needs), committed as the one baseline commit."""
     run(["bash", str(SOURCE_ROOT / "pipeline/clean_tree/make_clean_tree.sh"), str(SOURCE_ROOT), str(dest), rev])
     sources = [p.format(engine=engine) for p in read_fixture("engines", f"{engine}.json")["base_sources"]
                + workload.get("base_sources", [])]
     git_archive(rev, sources, dest)
-    for harness in (dest / glob.removesuffix("/**") for glob in layout.harness_globs(engine)):
-        if harness.is_dir():
-            shutil.rmtree(harness)
-        else:
-            harness.unlink(missing_ok=True)
     probe = dest / workload["registration_probe"].format(engine=engine)  # a registration makes the build ask for the per-query sources
     probe.parent.mkdir(parents=True)
     probe.touch()
@@ -191,13 +184,24 @@ def new_tree(base: Path, work: Path, workload: dict, env: dict[str, str]) -> Pat
     return tree
 
 
+def remove_harnesses(tree: Path, engine: str) -> None:
+    """The tree of an engine that ships no workload harnesses (committed, as the tree's own history)."""
+    for harness in (tree / glob.removesuffix("/**") for glob in layout.harness_globs(engine)):
+        if harness.is_dir():
+            shutil.rmtree(harness)
+        else:
+            harness.unlink(missing_ok=True)
+    run([*GIT, "add", "-A"], cwd=tree)
+    run([*GIT, "commit", "-q", "-m", "no workload harnesses"], cwd=tree)
+
+
 def use_tree_databases(tree: Path, workload: dict, env: dict[str, str]) -> None:
     """Point `env` at the tree's own copies of the databases (a resumed run reuses them)."""
     for key in workload.get("databases", []):
         env[key] = str(tree / ".data" / Path(env[key]).name)
 
 
-def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query: int) -> Path:
+def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query: int, engine: str) -> Path:
     """What the scripted agent reads: its fixtures and the known-good tree it copies the implementation from.
     It lives outside the tree (the agents see it read-only), so it is never part of the tree's history."""
     kit = work / "kit"
@@ -208,8 +212,8 @@ def make_kit(work: Path, reference_rev: str, workload: str, fixture: dict, query
     benchmark = fixture["benchmark"]
     reference = kit / "reference"
     reference.mkdir()
-    git_archive(reference_rev, [f"accelerators/{benchmark}/q{query}", f"accelerators/{benchmark}/common", "accelerators/prims"],
-                reference)
+    git_archive(reference_rev, [f"accelerators/{benchmark}/q{query}", f"accelerators/{benchmark}/common", "accelerators/prims",
+                                *(g.removesuffix("/**") for g in layout.harness_globs(engine))], reference)
     return kit
 
 
@@ -343,7 +347,9 @@ def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
     try:
         base = step("base tree", base_tree, args.rev, args.engine, fixture, env)
         tree = step("fresh tree", new_tree, base, work, fixture, env)
-        kit = step("kit", make_kit, work, args.reference_rev or args.rev, args.workload, fixture, query)
+        if case.get("without_harnesses"):
+            step("remove harnesses", remove_harnesses, tree, args.engine)
+        kit = step("kit", make_kit, work, args.reference_rev or args.rev, args.workload, fixture, query, args.engine)
         models, config = write_configs(tree, kit, case.get("config"))
         state = work / "state"
         inside = {NO_MODEL_ENV: "scripted", "ACCEL_SMOKE_KIT": str(kit), "ACCEL_SMOKE_REFERENCE": str(kit / "reference"),

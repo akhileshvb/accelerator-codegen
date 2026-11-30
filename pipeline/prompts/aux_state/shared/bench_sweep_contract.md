@@ -67,16 +67,21 @@ number" in the optimization prompt):
 ## Conformance clauses
 
 The harness conformance check (`harness_conformance`, the gate host_bootstrap passes before it finishes) runs the bench
-on a registered query with `ACCEL_AUX_WRITE_FREQUENCIES=0,0` (read-only points, so no write is needed), once with every
+on a registered query with `ACCEL_AUX_WRITE_FREQUENCIES=0,50,100` (a read-only point, then writes every second read and on every read), once with every
 read forced to the fallback SQL (`ACCEL_AUX_FORCE_FALLBACK=1`, which the substrate honours) and once with reads hitting.
 A failure names its clause:
 
-- **`bench-run`**: the bench exits 0 on a read-only run, beside the other harnesses on the same instance.
+- **`bench-run`**: the bench exits 0 on those points, beside the other harnesses on the same instance.
 - **`bench-rows`**: one header and exactly one row per entry of `ACCEL_AUX_WRITE_FREQUENCIES`.
-- **`bench-columns`**: every one of `suite`, `write_frequency_pct`, `workload_speedup`, `query_only_speedup`,
-  `accel_hit_rate`, `num_queries`, `accel_fallback_reads`, `state_builds`, `engine_ref_query_median_us`,
+- **`bench-columns`**: every one of `suite`, `write_frequency_pct`, `workload_speedup`, `cold_start_workload_speedup`,
+  `query_only_speedup`, `accel_hit_rate`, `writes_executed`, `num_queries`, `accel_fallback_reads`, `state_builds`, `engine_ref_query_median_us`,
   `accel_hit_median_us` is in the row.
 - **`bench-speedup`**: on every row, `query_only_speedup` equals `engine_ref_query_median_us / accel_hit_median_us` (within rounding): the ratio of the two medians it reports, not a median of per-pair ratios.
+- **`bench-writes`**: `writes_executed` counts the writes the bench applied: above 0 at every point with a write
+  frequency above 0, and larger at the higher frequency. A registration with no probes (the scaffold the conformance
+  runs on) still takes a write: the bench writes some value of the database back to itself.
+- **`bench-speedup-columns`**: `cold_start_workload_speedup` and `query_only_speedup` are measurements of their own, so
+  neither equals `workload_speedup` in every row (the cold start includes the build; the read axis is the read medians).
 - **`bench-state-builds`**: a run whose reads hit a state reports `state_builds >= 1`.
 - **`bench-hit-rate`**: that run's `accel_hit_rate` exceeds the forced run's by at least 0.4; a bench that reports the
   same rate both ways assumes it. (With only the declining module registered nothing hits and the two are not compared.)

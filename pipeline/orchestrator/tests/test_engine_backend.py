@@ -1084,3 +1084,13 @@ def test_host_bootstrap_works_on_the_declining_module_and_puts_the_querys_own_ba
         raise RuntimeError("the bootstrap failed")
     assert module.read_text() == "does not compile" and (tmp_path / register).read_text() == "the query's own"
     assert module.stat().st_mtime > time.time() - 60  # newer than the declining module's objects: the build redoes it
+
+
+def test_a_query_run_needs_the_engines_shipped_harnesses_and_names_the_onboarding_stage(tmp_path):
+    with pytest.raises(StageStopped, match="no workload harnesses.*--stage host_bootstrap"):
+        eb.require_harnesses(tmp_path, "duckdb")
+    assert "no workload harnesses" in (tmp_path / "pipeline/artifacts/engines/duckdb/host_bootstrap/stop_report.md").read_text()
+    harness = tmp_path / "backends/duckdb/tests/harness"
+    harness.mkdir(parents=True)
+    (harness / "test_duckdb_differential.cpp").write_text("")
+    eb.require_harnesses(tmp_path, "duckdb")

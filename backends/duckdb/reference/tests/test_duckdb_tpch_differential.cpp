@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "backends/duckdb/tests/harness/duckdb_suite_check.hpp"
+#include "backends/duckdb/reference/tests/duckdb_suite_check.hpp"
 #include "eval/harness/differential.hpp"
 #include "eval/tests/test_support/db_paths.hpp"
 #include "catalog/query_catalog.hpp"

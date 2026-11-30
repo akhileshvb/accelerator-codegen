@@ -1,5 +1,8 @@
 #pragma once
 
+// Shared support of the DuckDB workload harnesses: the database and its connections, the query lookup, the reference
+// and accelerated SQL of a registered query, result comparison, and the frozen test suite of ACCEL_SUITE_DIR.
+
 #include <algorithm>
 #include <chrono>
 #include <cctype>

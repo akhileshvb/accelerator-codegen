@@ -36,8 +36,9 @@ export ACCEL_INTERFERENCE_CALIB_SEC=1 ACCEL_INTERFERENCE_ISOLATED_SAMPLES=5
 IFS=, read -r SUITE _ <<<"${AUX_BENCH_SUITES}"
 [[ -z "${SUITE}" ]] || export "ACCEL_Q${QUERY}_BENCH_SUITE=${SUITE}"
 
-# Two read-only points: no write is needed, and a bench that ignores the list prints one row.
-POINTS="0,0"
+# A read-only point and two write points (every second and every read): the bench must apply its write mix, more of it
+# at the higher frequency, and a bench that ignores the list prints one row.
+POINTS="0,50,100"
 MULTI_POINT="$(engine_trait bench_multi_point)"
 
 RUNS="${GATE_OUT}/harness_conformance"
@@ -120,6 +121,8 @@ ACCEL_MEASURE_CPUS="${MEASURE_CPU}" ACCEL_PROFILE_CONTROL="${PROFILE_FIFO}" laun
 settle
 export ACCEL_RUN_MEMORY_MB="${SINGLE_RUN_MB}" ACCEL_ENGINE_MEMORY_MB="$((SINGLE_RUN_MB / 2))"
 failed_run "${DIFF_BINARY}" differential
+message="$(python3 "${CHECKS}" differential "${RUNS}/${DIFF_BINARY}.log")"
+[[ -z "${message}" ]] || fail "${message}"
 failed_run "${MULTI_CONN_TARGET}" concurrent
 failed_run "${CROSS_ACCEL_TARGET}" concurrent
 failed_run bench_forced bench-run

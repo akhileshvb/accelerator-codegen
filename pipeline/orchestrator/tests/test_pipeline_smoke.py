@@ -15,7 +15,6 @@ sys.path.insert(0, str(SMOKE))
 import smoke_report  # noqa: E402
 
 CLEAN_LOG = """\
-[pipeline] gate complete: host_bootstrap (host_bootstrap) status=pass duration=3ms
 === stage: analysis ===
 === stage: test_suite ===
 [pipeline] ═══ gates (test_suite, Q14): 1 to run ═══
@@ -40,13 +39,6 @@ def problems(log: str, tmp_path: Path, calls=(), rc: int | None = 0) -> list[str
 def test_a_clean_run_has_no_problems(tmp_path):
     calls = [{"stage": s, "resumed": False} for s in smoke_report.STAGES]
     assert problems(CLEAN_LOG, tmp_path, calls) == []
-
-
-def test_the_first_bootstrap_gate_of_a_clean_tree_fails_by_design(tmp_path):
-    calls = [{"stage": s, "resumed": False} for s in smoke_report.STAGES]
-    fail = "[pipeline] gate FAILED: host_bootstrap\n"
-    assert problems(fail + "[pipeline] stage start: host_bootstrap model=x\n" + CLEAN_LOG, tmp_path, calls) == []
-    assert any("gate FAILED" in p for p in problems(fail + "[pipeline] stage start: analysis\n" + CLEAN_LOG, tmp_path, calls))
 
 
 def test_announced_gates_are_read_from_the_log():

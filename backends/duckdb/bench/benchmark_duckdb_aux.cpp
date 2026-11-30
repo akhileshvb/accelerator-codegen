@@ -1,3 +1,4 @@
+// Write-frequency sweep of one registered query: reads on the reference SQL and on the accelerator, with the write mix applied at each point of ACCEL_AUX_WRITE_FREQUENCIES (bench_sweep_contract.md). Usage: --query <N> [<write_pct>].
 #include "backends/duckdb/tests/harness/common.hpp"
 
 #include "backends/duckdb/api/duckdb_runtime.hpp"
@@ -23,6 +24,36 @@ void Consume(duckdb::Connection &connection, const std::string &sql) {
   auto result = h::Query(connection, sql);
   for (duckdb::idx_t row = 0; row < result->RowCount(); ++row)
     for (duckdb::idx_t col = 0; col < result->ColumnCount(); ++col) (void)result->GetValue(col, row).ToString();
+}
+
+// A write for a registration that has no invalidating probes (the declining scaffold): re-set one value of one
+// table, so the write path and its accounting are still exercised.
+std::string TouchSql(duckdb::Connection &connection) {
+  auto result = h::Query(connection,
+      "SELECT t.table_name, c.column_name FROM duckdb_tables() t "
+      "JOIN duckdb_columns() c USING (database_name, schema_name, table_name) "
+      "WHERE NOT t.internal ORDER BY t.table_name, c.column_index LIMIT 1");
+  h::Require(result->RowCount() > 0, "the database has no table to write to");
+  const auto table = "\"" + result->GetValue(0, 0).ToString() + "\"";
+  const auto column = "\"" + result->GetValue(1, 0).ToString() + "\"";
+  return "UPDATE " + table + " SET " + column + " = " + column + " WHERE rowid = (SELECT min(rowid) FROM " + table + ")";
+}
+
+// Both orders of the reference and accelerated read, alternating, so neither always runs first.
+void TimedPair(int round, duckdb::Connection &reference, const std::string &ref_sql, duckdb::Connection &accelerated,
+               const std::string &accel_sql, std::vector<double> &ref_samples, std::vector<double> &accel_samples) {
+  const auto timed = [](duckdb::Connection &connection, const std::string &sql, std::vector<double> &samples) {
+    const auto start = driver::Clock::now();
+    Consume(connection, sql);
+    samples.push_back(driver::ElapsedUs(start, driver::Clock::now()));
+  };
+  if ((round & 1) == 0) {
+    timed(reference, ref_sql, ref_samples);
+    timed(accelerated, accel_sql, accel_samples);
+  } else {
+    timed(accelerated, accel_sql, accel_samples);
+    timed(reference, ref_sql, ref_samples);
+  }
 }
 
 std::vector<int> Frequencies(int fallback, bool explicit_frequency) {
@@ -83,6 +114,7 @@ int main(int argc, char **argv) {
           for (duckdb::idx_t row = 0; row < result->RowCount(); ++row)
             probes.push_back(entry.build_probe(*result, row));
         }
+        const auto touch = probes.empty() ? TouchSql(*connection) : std::string();
         driver::PinToMeasuredCpus(1);
         for (int i = 0; i < warmup; ++i) {
           if ((i & 1) == 0) { Consume(*reference_connection, ref); Consume(*connection, accel); }
@@ -91,23 +123,8 @@ int main(int argc, char **argv) {
         std::vector<double> ref_samples, accel_samples;
         ref_samples.reserve(count);
         accel_samples.reserve(count);
-        for (int i = 0; i < count; ++i) {
-          if ((i & 1) == 0) {
-            auto start = driver::Clock::now();
-            Consume(*reference_connection, ref);
-            ref_samples.push_back(driver::ElapsedUs(start, driver::Clock::now()));
-            start = driver::Clock::now();
-            Consume(*connection, accel);
-            accel_samples.push_back(driver::ElapsedUs(start, driver::Clock::now()));
-          } else {
-            auto start = driver::Clock::now();
-            Consume(*connection, accel);
-            accel_samples.push_back(driver::ElapsedUs(start, driver::Clock::now()));
-            start = driver::Clock::now();
-            Consume(*reference_connection, ref);
-            ref_samples.push_back(driver::ElapsedUs(start, driver::Clock::now()));
-          }
-        }
+        for (int i = 0; i < count; ++i)
+          TimedPair(i, *reference_connection, ref, *connection, accel, ref_samples, accel_samples);
         const auto reads_before = runtime.Stats();
         const auto ref_start = driver::Clock::now();
         for (int i = 0; i < count; ++i) Consume(*reference_connection, ref);
@@ -118,9 +135,10 @@ int main(int argc, char **argv) {
           std::size_t probe_index = 0;
           const auto accel_start = driver::Clock::now();
           for (int i = 0; i < count; ++i) {
-            if (frequency > 0 && !probes.empty() && (i + 1) % interval == 0) {
+            if (frequency > 0 && (i + 1) % interval == 0) {
               runtime.SetExpectedQueriesBeforeNextWrite(static_cast<double>(interval));
-              runtime.Apply(probes[probe_index++ % probes.size()]);
+              if (probes.empty()) runtime.ApplyWrite(touch);
+              else runtime.Apply(probes[probe_index++ % probes.size()]);
               ++writes;
             }
             Consume(*connection, accel);
