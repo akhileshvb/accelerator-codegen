@@ -81,6 +81,26 @@ Headers sit next to their sources; there is no `include/` tree. Include roots
 are the repository root and `accelerators/` (for example
 `#include "substrate/aux/core/aux_cost_model_path.hpp"`).
 
+## Quickstart: TPC-H demo
+
+Needs Linux, `git`, `cmake`, `ninja`, `make`, a C++20 compiler, Python 3.11+, the [Codex CLI](https://github.com/openai/codex),
+`OPENROUTER_API_KEY`, Docker for engines that run as servers, and SSH access to the private capture fork.
+
+```bash
+git clone <this repo> accelerator-codegen && cd accelerator-codegen
+git clone --branch skeleton/db-capture git@github.com:akhileshvb/accelerator-codegen-duckdb ../duckdb-dbcapture
+scripts/bootstrap.sh tpch <engine>        # an engine under backends/; idempotent, prints the lines for .env
+cp .env.example .env                      # then set OPENROUTER_API_KEY and the lines bootstrap printed
+. pipeline/orchestrator/.venv/bin/activate
+accel check tpch_q3_aux --engine <engine> # preflight, no model call
+accel smoke --engine <engine>             # scripted agent, no model call
+accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models.yaml   # real models, costs money
+```
+
+`scripts/bootstrap.sh` checks the prerequisites, installs the orchestrator into a venv, builds the capture fork (first run: the
+long step), generates the TPC-H SF1 database, the `.tbl` files and the test database under `$ACCEL_DATA_DIR` (default `.data/`),
+and builds the engine backend. Its header lists the environment overrides and `--no-build`.
+
 ## Build
 
 DuckDB (needs the capture fork, branch `skeleton/db-capture` with `DatabaseCaptureRegistry`, `OnCommitWithContext` and `ActiveWriterStarts`; found as the sibling checkout `../duckdb-dbcapture`, or set `ACCEL_DUCKDB_ROOT`):
@@ -159,7 +179,7 @@ Needs Python 3.11+, the [Codex CLI](https://github.com/openai/codex) on `PATH`, 
 environment or in `.env`, copied from `.env.example`). Stages, models and presets are in `pipeline/config/models.yaml`.
 
 ```bash
-cd pipeline/orchestrator && pip install -e ".[dev]"      # installs `accel` (also: python -m accel_pipeline)
+python3 -m venv pipeline/orchestrator/.venv && pipeline/orchestrator/.venv/bin/pip install -e "pipeline/orchestrator[dev]"   # installs `accel` (scripts/bootstrap.sh does it)
 
 accel check tpch_q14_aux                                 # preflight, ~30 s, no model call; --models also probes each model
 accel smoke                                              # happy path with a scripted agent, minutes, no model call
