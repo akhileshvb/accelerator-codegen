@@ -1,12 +1,23 @@
 # PostgreSQL eval harnesses, included by accel_include_backends after backend.cmake .
 
+set(_sec_edgar_present FALSE)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/accelerators/sec_edgar")
+    set(_sec_edgar_present TRUE)
+endif()
+set(_tpch_harness_present FALSE)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/eval/harness/tpch_test_recipes.hpp")
+    set(_tpch_harness_present TRUE)
+endif()
+
 # SEC-EDGAR Q4 differential: psql client (no server SDK to build, a server with
 # the extension installed to run).
-add_executable(test_postgres_sec_edgar_q4_differential
-    accelerators/sec_edgar/q4/tests/test_postgres_sec_edgar_q4_differential.cpp
-    eval/harness/param_source.cpp)
-target_include_directories(test_postgres_sec_edgar_q4_differential PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/accelerators)
+if(_sec_edgar_present)
+    add_executable(test_postgres_sec_edgar_q4_differential
+        accelerators/sec_edgar/q4/tests/test_postgres_sec_edgar_q4_differential.cpp
+        eval/harness/param_source.cpp)
+    target_include_directories(test_postgres_sec_edgar_q4_differential PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/accelerators)
+endif()
 
 if(NOT TARGET accel_backend_postgres)
     return()
@@ -15,6 +26,7 @@ endif()
 find_package(Threads REQUIRED)
 
 # libpq clients of a running server with the extension installed.
+if(_sec_edgar_present)
 include(accelerators/sec_edgar/q2/tests/PostgresSecEdgarQ2Tests.cmake)
 accel_add_backend_exe(postgres test_sec_edgar_q6_postgres_differential CLIENT
     accelerators/sec_edgar/q6/tests/test_sec_edgar_q6_postgres_differential.cpp
@@ -27,7 +39,9 @@ accel_add_backend_exe(postgres benchmark_postgres_sec_edgar_q1 CLIENT
     eval/harness/param_source.cpp)
 target_link_libraries(test_postgres_sec_edgar_q1_differential PRIVATE Threads::Threads)
 target_link_libraries(benchmark_postgres_sec_edgar_q1 PRIVATE Threads::Threads)
+endif()
 
+if(_tpch_harness_present)
 # TPC-H differential, parameter generality, and the shard workers' shared state
 # (hits across connections and under writes, read-after-commit, older snapshots,
 # aborts, TRUNCATE, concurrency, killed backends, worker restarts).
@@ -49,6 +63,8 @@ foreach(_t test_postgres_shared_state test_postgres_tpch_fuzz test_postgres_tpch
             backends/postgres/tests/harness/pg_base_client_stubs.cpp)
     endif()
 endforeach()
+
+endif()
 
 # Workload-generic harnesses: one source per kind, a target per benchmark of workloads/ (the pipeline's targets).
 
