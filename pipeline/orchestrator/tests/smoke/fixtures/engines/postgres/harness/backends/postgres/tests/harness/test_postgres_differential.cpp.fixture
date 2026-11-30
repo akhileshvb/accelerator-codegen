@@ -20,6 +20,7 @@ void WriteSuiteReport(bool ok, std::size_t checks, const std::vector<std::size_t
   const auto path = h::Env("ACCEL_SUITE_REPORT");
   if (path.empty()) return;
   std::ofstream report(path);
+  h::Require(report.good(), "cannot write the suite report " + path);
   report << "{\"ok\":" << (ok ? "true" : "false") << ",\"seed\":" << h::Env("ACCEL_SUITE_SEED", "0") << ",\"tuple_rows\":[";
   for (std::size_t i = 0; i < tuple_rows.size(); ++i) report << (i ? "," : "") << tuple_rows[i];
   report << "],\"txn_effects\":[";

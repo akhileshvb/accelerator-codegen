@@ -64,7 +64,7 @@ cmd_up() {
       -v "${STATE}/data:/var/lib/postgresql/data" \
       -v "${ROOT}:/accel-src" \
       -v "${ACCEL_BUILD_DIR}:/accel-build" \
-      -v "${ROOT}:${ROOT}:ro" -v "${ACCEL_BUILD_DIR}:${ACCEL_BUILD_DIR}" -v "${STATE}:${STATE}" \
+      -v "${ROOT}:${ROOT}" -v "${ACCEL_BUILD_DIR}:${ACCEL_BUILD_DIR}" -v "${STATE}:${STATE}" \
       "${IMAGE}" \
       -c shared_buffers="${ACCEL_PG_SHARED_BUFFERS:-256MB}" \
       -c work_mem=64MB -c maintenance_work_mem=256MB -c max_wal_size=2GB -c autovacuum=off \
