@@ -95,10 +95,10 @@ public:
     return rows;
   }
 
-  // The declared argument types of the SQL function `name`, in order.
+  // The declared argument types, in order, of the SQL function `name` (of its longest signature).
   Tuple ArgumentTypes(const std::string &name) {
-    const auto rows = Exec("SELECT format_type(t, NULL) FROM pg_proc p, unnest(p.proargtypes::oid[]) WITH ORDINALITY u(t, n) "
-                           "WHERE p.proname = '" + name + "' ORDER BY n");
+    const auto rows = Exec("SELECT format_type(t, NULL) FROM unnest((SELECT proargtypes::oid[] FROM pg_proc WHERE proname = '" +
+                           name + "' ORDER BY pronargs DESC LIMIT 1)) WITH ORDINALITY u(t, n) ORDER BY n");
     Tuple types;
     for (const auto &row : rows) types.push_back(row.at(0));
     return types;
@@ -242,26 +242,14 @@ inline std::string BindSql(const std::string &sql, const Tuple &values) {
   return out;
 }
 
-// The accelerated entry point's name and how many arguments its default call passes: "FROM f(a, b)" -> f, 2.
-struct EntryPoint {
-  std::string function;
-  std::size_t arity = 0;
-};
-
-inline EntryPoint EntryPointOf(const Entry &entry) {
+// The accelerated entry point's name: "FROM f(a, b)" -> f.
+inline std::string FunctionOf(const Entry &entry) {
   const std::string sql = entry.aux_sql ? entry.aux_sql : entry.accelerator_sql ? entry.accelerator_sql : "";
   const auto from = sql.find("FROM ");
   const auto open = sql.find('(', from);
   Require(from != std::string::npos && open != std::string::npos, "catalog accelerator SQL has no function call");
-  EntryPoint point;
-  point.function = sql.substr(from + 5, open - from - 5);
-  const auto close = sql.rfind(')');
-  const auto inside = sql.substr(open + 1, close - open - 1);
-  point.arity = inside.find_first_not_of(" ") == std::string::npos ? 0 : SplitTuple(inside).size();
-  return point;
+  return sql.substr(from + 5, open - from - 5);
 }
-
-inline std::vector<Tuple> SuiteTuples(const Entry &entry);
 
 // The reference SQL for one tuple of the query's parameters (none: the catalog's own).
 inline std::string ReferenceSql(const Entry &entry, const Tuple &values = {}) {
@@ -283,12 +271,11 @@ inline std::pair<std::string, std::string> SqlPair(Connection &connection, const
     Require(!tuples.empty(), "the catalog entry has no default arguments and the query has no suite tuple");
     values = tuples.front();
   }
-  const auto point = EntryPointOf(entry);
-  const auto types = connection.ArgumentTypes(point.function);
-  Require(types.size() == point.arity && values.size() >= point.arity,
-          "parameter tuple has fewer values than the accelerated function's arguments");
-  std::string accelerated = "SELECT * FROM " + point.function + "(";
-  for (std::size_t i = 0; i < point.arity; ++i) accelerated += (i ? ", CAST(" : "CAST(") + values[i] + " AS " + types[i] + ")";
+  const auto function = FunctionOf(entry);
+  const auto types = connection.ArgumentTypes(function);
+  Require(values.size() >= types.size(), "parameter tuple has fewer values than the accelerated function's arguments");
+  std::string accelerated = "SELECT * FROM " + function + "(";
+  for (std::size_t i = 0; i < types.size(); ++i) accelerated += (i ? ", CAST(" : "CAST(") + values[i] + " AS " + types[i] + ")";
   return {ReferenceSql(entry, values), accelerated + ")"};
 }
 

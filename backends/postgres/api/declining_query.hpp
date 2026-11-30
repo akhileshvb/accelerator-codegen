@@ -47,13 +47,18 @@ inline std::string Join(const std::vector<std::string> &parts, const std::string
   return out;
 }
 
-// SELECT * FROM <function>(<default arguments, or $1 ... $n>): the entry point a harness binds the arguments to.
+inline bool Bound(const DecliningQuery &query) { return !query.binding.empty() && query.binding.size() == query.argument_types.size(); }
+
+// A query with neither default arguments nor a $n template is one instance: the function also has a form of no
+// arguments, answering it.
+inline bool SingleInstance(const DecliningQuery &query) { return !Bound(query) && query.base_sql.find('$') == std::string::npos; }
+
+// The entry point a harness calls: with the default arguments, with $1 ... $n (a template without a default
+// binding), or with none (a single instance).
 inline std::string Call(const DecliningQuery &query, const std::vector<std::string> &types) {
   std::vector<std::string> arguments;
-  for (std::size_t i = 0; i < types.size(); ++i)
-    arguments.push_back(query.binding.size() == types.size()
-                            ? "CAST(" + Quoted(query.binding[i]) + " AS " + types[i] + ")"
-                            : "$" + std::to_string(i + 1));
+  for (std::size_t i = 0; !SingleInstance(query) && i < types.size(); ++i)
+    arguments.push_back(Bound(query) ? "CAST(" + Quoted(query.binding[i]) + " AS " + types[i] + ")" : "$" + std::to_string(i + 1));
   return "SELECT * FROM " + query.table_function + "(" + Join(arguments) + ")";
 }
 
@@ -63,14 +68,17 @@ inline std::string FunctionSql(const DecliningQuery &query, const std::vector<st
   const std::string list = Join(types);
   std::vector<std::string> quoted_types;
   for (const auto &type : types) quoted_types.push_back(Quoted(type));
-  return "DROP FUNCTION IF EXISTS " + query.table_function + " CASCADE;\n"
-         "DO $declining$\n"
+  return "DO $declining$\n"
          "DECLARE\n"
+         "  existing record;\n"
          "  fallback text := $fallback$" + query.fallback_sql + "$fallback$;\n"
          "  probe text := fallback;\n"
          "  types text[] := ARRAY[" + (types.empty() ? "]::text[]" : Join(quoted_types) + "]") + ";\n"
          "  columns text;\n"
          "BEGIN\n"
+         "  FOR existing IN SELECT oid::regprocedure AS signature FROM pg_proc WHERE proname = '" + query.table_function + "' LOOP\n"
+         "    EXECUTE 'DROP FUNCTION ' || existing.signature || ' CASCADE';\n"
+         "  END LOOP;\n"
          "  FOR i IN REVERSE " + std::to_string(types.size()) + "..1 LOOP\n"
          "    probe := replace(probe, '$' || i, 'CAST(NULL AS ' || types[i] || ')');\n"
          "  END LOOP;\n"
@@ -79,7 +87,11 @@ inline std::string FunctionSql(const DecliningQuery &query, const std::vector<st
          "    FROM pg_attribute WHERE attrelid = 'accel_declining_probe'::regclass AND attnum > 0;\n"
          "  DROP VIEW accel_declining_probe;\n"
          "  EXECUTE format('CREATE FUNCTION " + query.table_function + "(" + list + ") RETURNS TABLE (%s) STABLE LANGUAGE sql AS %L',\n"
-         "                 columns, fallback);\n"
+         "                 columns, fallback);\n" +
+         (SingleInstance(query)
+              ? "  EXECUTE format('CREATE FUNCTION " + query.table_function + "() RETURNS TABLE (%s) STABLE LANGUAGE sql AS %L',\n"
+                "                 columns, $instance$" + query.base_sql + "$instance$);\n"
+              : std::string()) +
          "END $declining$;\n";
 }
 
