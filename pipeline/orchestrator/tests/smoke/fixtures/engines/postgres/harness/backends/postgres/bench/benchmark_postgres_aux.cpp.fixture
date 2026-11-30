@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
     const int warmup = std::max(0, driver::EnvInt("ACCEL_BENCH_WARMUP", 2));
     const int count = std::max(1, driver::EnvInt("ACCEL_BENCH_QUERIES", 5));
     std::vector<std::string> writes;  // the suite's committed transactions are the write pool
-    for (const auto &txn : h::SuiteTransactions()) {
+    for (const auto &txn : h::SuiteTransactions(entry)) {
       auto text = h::ReadFile(txn);
       if (!h::IsRollbackTransaction(text)) writes.push_back("BEGIN;\n" + text + "\nCOMMIT;");
     }
@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
     for (const int frequency : Frequencies(fallback_pct, explicit_frequency)) {
       h::DatabaseCopy copy;
       h::Connection accelerated(copy.Name()), reference(copy.Name()), writer(copy.Name());
-      h::ApplySuiteSetup(writer);
+      h::ApplySuiteSetup(writer, entry);
       const auto sql = h::SqlPair(accelerated, entry);
       const auto build_start = driver::Clock::now();
       accelerated.Exec(sql.second);

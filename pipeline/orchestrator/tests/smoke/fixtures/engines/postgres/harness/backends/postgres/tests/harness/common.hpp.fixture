@@ -286,25 +286,26 @@ inline fs::path WorkloadSuite(const Entry &entry) {
          "tests" / "workload";
 }
 
-// The frozen suite's tuples (ACCEL_SUITE_DIR, plus this run's fresh draws), else the query's workload suite.
-inline std::vector<Tuple> SuiteTuples(const Entry &entry) {
+// The frozen suite: ACCEL_SUITE_DIR (the gate's, with this run's fresh draws), else the query's own tests/workload.
+inline fs::path SuiteDirectory(const Entry &entry) {
   const auto dir = Env("ACCEL_SUITE_DIR");
+  return dir.empty() ? WorkloadSuite(entry) : fs::path(dir);
+}
+
+inline std::vector<Tuple> SuiteTuples(const Entry &entry) {
   std::vector<Tuple> tuples;
-  if (!dir.empty()) {
-    tuples = ReadTuples(fs::path(dir) / "params.sql");
-    if (const auto extra = Env("ACCEL_SUITE_PARAMS_FILE"); !extra.empty())
-      for (auto &tuple : ReadTuples(extra)) tuples.push_back(std::move(tuple));
-  } else if (fs::exists(WorkloadSuite(entry) / "params.sql")) {
-    tuples = ReadTuples(WorkloadSuite(entry) / "params.sql");
-  }
+  const auto params = SuiteDirectory(entry) / "params.sql";
+  if (fs::exists(params)) tuples = ReadTuples(params);
+  if (const auto extra = Env("ACCEL_SUITE_PARAMS_FILE"); !extra.empty() && !Env("ACCEL_SUITE_DIR").empty())
+    for (auto &tuple : ReadTuples(extra)) tuples.push_back(std::move(tuple));
   return tuples;
 }
 
-inline std::vector<fs::path> SuiteTransactions() {
-  const auto dir = Env("ACCEL_SUITE_DIR");
+inline std::vector<fs::path> SuiteTransactions(const Entry &entry) {
+  const auto txns = SuiteDirectory(entry) / "txns";
   std::vector<fs::path> paths;
-  if (dir.empty() || !fs::exists(fs::path(dir) / "txns")) return paths;
-  for (const auto &file : fs::directory_iterator(fs::path(dir) / "txns"))
+  if (!fs::exists(txns)) return paths;
+  for (const auto &file : fs::directory_iterator(txns))
     if (file.is_regular_file() && file.path().extension() == ".sql") paths.push_back(file.path());
   std::sort(paths.begin(), paths.end());
   if (const auto selected = Env("ACCEL_SUITE_TXNS"); !selected.empty()) {
@@ -319,9 +320,9 @@ inline std::vector<fs::path> SuiteTransactions() {
 }
 
 // The suite's data shaping, before anything writes: its transactions pick the rows it adds.
-inline void ApplySuiteSetup(Connection &connection) {
-  const auto dir = Env("ACCEL_SUITE_DIR");
-  if (!dir.empty() && fs::exists(fs::path(dir) / "setup.sql")) connection.Exec(ReadFile(fs::path(dir) / "setup.sql"));
+inline void ApplySuiteSetup(Connection &connection, const Entry &entry) {
+  const auto setup = SuiteDirectory(entry) / "setup.sql";
+  if (fs::exists(setup)) connection.Exec(ReadFile(setup));
 }
 
 inline bool IsRollbackTransaction(const std::string &sql) {

@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
     const int samples = std::max(1, driver::EnvInt("ACCEL_INTERFERENCE_ISOLATED_SAMPLES", 5));
     h::DatabaseCopy copy;
     h::Connection connection(copy.Name());
-    h::ApplySuiteSetup(connection);
+    h::ApplySuiteSetup(connection, entry);
     const auto query_sql = h::SqlPair(connection, entry).second;
     connection.Exec(query_sql);  // builds the state
     const double isolated_us = MedianReadUs(connection, query_sql, samples);
@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
 
     std::vector<double> rebuild_reads;  // the first read after a write the suite makes, beside the readers
     h::Connection writer(copy.Name());
-    for (const auto &txn : h::SuiteTransactions()) {
+    for (const auto &txn : h::SuiteTransactions(entry)) {
       const auto sql = h::ReadFile(txn);
       if (h::IsRollbackTransaction(sql)) continue;
       writer.Exec("BEGIN;\n" + sql + "\nCOMMIT;");

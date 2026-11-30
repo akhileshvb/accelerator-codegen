@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     try {
       h::DatabaseCopy copy;
       Connection reader(copy.Name()), writer(copy.Name());
-      h::ApplySuiteSetup(writer);
+      h::ApplySuiteSetup(writer, entry);
       const bool validate = h::Env("ACCEL_SUITE_MODE") == "validate";
       if (!validate) {
         h::Compare(reader, entry);
@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
         tuple_rows.push_back(reader.Exec(sql).size());
         if (validate) ++checks;
       }
-      for (const auto &txn : h::SuiteTransactions()) {
+      for (const auto &txn : h::SuiteTransactions(entry)) {
         const auto sql = h::ReadFile(txn);
         std::vector<std::string> before;
         for (const auto &reference : references) before.push_back(Fingerprint(reader, reference));
