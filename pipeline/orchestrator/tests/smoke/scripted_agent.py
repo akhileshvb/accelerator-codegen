@@ -38,8 +38,6 @@ ENV = os.environ
 PYTHON = ENV.get("ACCEL_PIPELINE_PYTHON")
 if PYTHON and Path(PYTHON).absolute() != Path(sys.executable).absolute():
     os.execv(PYTHON, [PYTHON, *sys.argv])  # the orchestrator's interpreter: it has the MCP client library
-from accel_pipeline import layout  # noqa: E402  (after the exec into the orchestrator's interpreter)
-
 STAGE, WORKLOAD, ENGINE = ENV["ACCEL_PIPELINE_STAGE"], ENV["ACCEL_PIPELINE_WORKLOAD"], ENV["ACCEL_PIPELINE_ENGINE"]
 QUERY = ENV["ACCEL_PIPELINE_QUERY"]
 ROOT = Path(ENV["ACCEL_PIPELINE_REPO_ROOT"])
@@ -388,6 +386,8 @@ def analysis_critic() -> str:
 
 def stub_harnesses(*breaks: tuple[str, str]) -> str:
     """The known-good harnesses with a stub bench: each (text, replacement) pair breaks the bench in one way."""
+    from accel_pipeline import layout
+
     for glob in layout.harness_globs(ENGINE):
         source = REFERENCE / glob.removesuffix("/**")
         if source.is_dir():
