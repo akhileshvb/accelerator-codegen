@@ -1,5 +1,26 @@
 # TPC-H accelerators: per-query smoke tests, benchmarks and tools, discovered from
 # accelerators/tpch/q<N>/{tests,bench}. Included by the root; DuckDB harnesses only.
+# Postgres: differential, parameter generality, fuzz and the shard workers' shared state.
+if(TARGET accel_backend_postgres AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/eval/harness/tpch_test_recipes.hpp")
+find_package(Threads REQUIRED)
+# TPC-H differential, parameter generality, and the shard workers' shared state
+# (hits across connections and under writes, read-after-commit, older snapshots,
+# aborts, TRUNCATE, concurrency, killed backends, worker restarts).
+accel_add_backend_exe(postgres test_postgres_tpch_fuzz backends/postgres/tests/tpch/test_postgres_tpch_fuzz.cpp)
+accel_add_backend_exe(postgres test_postgres_tpch_params backends/postgres/tests/tpch/test_postgres_tpch_params.cpp)
+accel_add_backend_exe(postgres test_postgres_shared_state backends/postgres/tests/tpch/test_postgres_shared_state.cpp)
+target_link_libraries(test_postgres_shared_state PRIVATE Threads::Threads)
+
+# These link libaccelerator_codegen for the query catalog.  Its per-query code registers kernels and calls
+# the extension's pg_base entry points, which the module defines; a client gets the shared ones and stubs.
+foreach(_t test_postgres_shared_state test_postgres_tpch_fuzz test_postgres_tpch_params)
+    if(TARGET ${_t})
+        target_sources(${_t} PRIVATE backends/postgres/api/base/runtime_common.cpp
+            backends/postgres/tests/harness/pg_base_client_stubs.cpp)
+    endif()
+endforeach()
+endif()
+
 if(NOT TARGET accel_backend_duckdb)
     return()
 endif()
