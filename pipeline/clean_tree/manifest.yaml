@@ -82,6 +82,7 @@ generated:
   - eval/harness/param_sets.hpp
   - eval/harness/param_sets.cpp
   - eval/harness/suite.hpp
+  - eval/harness/suite_duckdb.hpp
   - eval/harness/tpch_rf.*
   - eval/harness/tpch_test_recipes.hpp
   - eval/tests/mysql/**
