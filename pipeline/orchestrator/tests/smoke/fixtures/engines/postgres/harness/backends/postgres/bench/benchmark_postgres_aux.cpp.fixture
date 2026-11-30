@@ -50,6 +50,7 @@ int main(int argc, char **argv) {
     for (const int frequency : Frequencies(fallback_pct, explicit_frequency)) {
       h::DatabaseCopy copy;
       h::Connection accelerated(copy.Name()), reference(copy.Name()), writer(copy.Name());
+      h::ApplySuiteSetup(writer);
       const auto sql = h::SqlPair(accelerated, entry);
       const auto build_start = driver::Clock::now();
       accelerated.Exec(sql.second);

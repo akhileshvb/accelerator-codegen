@@ -65,12 +65,10 @@ int main(int argc, char **argv) {
     std::vector<std::string> references;
     if (tuples.empty()) references.push_back(h::ReferenceSql(entry));
     for (const auto &tuple : tuples) references.push_back(h::ReferenceSql(entry, tuple));
-    const auto suite_dir = h::Env("ACCEL_SUITE_DIR");
     try {
       h::DatabaseCopy copy;
       Connection reader(copy.Name()), writer(copy.Name());
-      if (!suite_dir.empty() && std::filesystem::exists(std::filesystem::path(suite_dir) / "setup.sql"))
-        writer.Exec(h::ReadFile(std::filesystem::path(suite_dir) / "setup.sql"));
+      h::ApplySuiteSetup(writer);
       const bool validate = h::Env("ACCEL_SUITE_MODE") == "validate";
       if (!validate) {
         h::Compare(reader, entry);

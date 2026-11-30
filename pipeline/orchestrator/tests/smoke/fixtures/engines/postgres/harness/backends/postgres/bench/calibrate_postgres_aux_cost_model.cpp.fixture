@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     const int samples = std::max(1, driver::EnvInt("ACCEL_INTERFERENCE_ISOLATED_SAMPLES", 5));
     h::DatabaseCopy copy;
     h::Connection connection(copy.Name());
+    h::ApplySuiteSetup(connection);
     const auto query_sql = h::SqlPair(connection, entry).second;
     connection.Exec(query_sql);  // builds the state
     const double isolated_us = MedianReadUs(connection, query_sql, samples);

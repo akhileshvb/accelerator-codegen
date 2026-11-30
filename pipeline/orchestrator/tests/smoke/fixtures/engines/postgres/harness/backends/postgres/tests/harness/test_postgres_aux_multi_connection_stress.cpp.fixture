@@ -17,6 +17,10 @@ int main(int argc, char **argv) {
       if (!h::IsRollbackTransaction(sql)) writes.push_back(std::move(sql));
     }
     h::DatabaseCopy copy;
+    {
+      h::Connection setup(copy.Name());
+      h::ApplySuiteSetup(setup);
+    }
     std::atomic<bool> stop{false};
     std::atomic<unsigned long long> completed{0};
     std::mutex failure_mutex;
@@ -43,9 +47,9 @@ int main(int argc, char **argv) {
     std::thread writer([&] {
       try {
         h::Connection connection(copy.Name());
-        for (std::size_t i = 0; !stop.load(std::memory_order_relaxed) && !writes.empty(); ++i) {
+        for (std::size_t i = 0; !stop.load(std::memory_order_relaxed) && i < writes.size(); ++i) {  // each once, in order
           connection.Exec("BEGIN");
-          connection.Exec(writes[i % writes.size()]);
+          connection.Exec(writes[i]);
           connection.Exec("COMMIT");
           std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }

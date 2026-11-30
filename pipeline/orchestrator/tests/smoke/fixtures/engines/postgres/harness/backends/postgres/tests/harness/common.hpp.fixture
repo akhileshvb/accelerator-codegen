@@ -316,6 +316,12 @@ inline std::vector<fs::path> SuiteTransactions() {
   return paths;
 }
 
+// The suite's data shaping, before anything writes: its transactions pick the rows it adds.
+inline void ApplySuiteSetup(Connection &connection) {
+  const auto dir = Env("ACCEL_SUITE_DIR");
+  if (!dir.empty() && fs::exists(fs::path(dir) / "setup.sql")) connection.Exec(ReadFile(fs::path(dir) / "setup.sql"));
+}
+
 inline bool IsRollbackTransaction(const std::string &sql) {
   const auto first = sql.find_first_not_of(" \t\r\n");
   return first != std::string::npos && sql.compare(first, 11, "-- rollback") == 0;
