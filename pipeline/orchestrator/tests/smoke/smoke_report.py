@@ -17,6 +17,7 @@ TROUBLE = re.compile(r"gate FAILED|^\[repair\]|stage \w+ raised|retrying stage|w
 SINGLE_RUN_STAGES = ("analysis", "test_suite", "implementation", "audit")
 REPAIR_STAGES = ("crash_debug", "optimization_fix")
 SCALING_MIN_THREADS, MIN_BUILD_SPEEDUP = 4, 1.5  # a build that does not speed up at 4+ threads is serial
+SCALING_MIN_BUILD_MS = 1000  # below this one-thread build the fixed costs (worker start, first read) hide the scaling
 SKIPPABLE = {"skip"}  # a gate may skip itself when it does not apply (stages.base.GATES_ALLOW_SKIP)
 
 
@@ -65,7 +66,8 @@ def serial_builds(tree: Path) -> list[str]:
     for path in sorted(tree.rglob("gates/aux_bench_sweep.json")):
         scaling = json.loads(path.read_text()).get("thread_scaling") or {}
         speedup = scaling.get("build_speedup_at_N_vs_1")
-        if scaling.get("threads", 0) >= SCALING_MIN_THREADS and speedup is not None and speedup < MIN_BUILD_SPEEDUP:
+        if (scaling.get("threads", 0) >= SCALING_MIN_THREADS and speedup is not None and speedup < MIN_BUILD_SPEEDUP
+                and scaling.get("build_ms_at_1", 0) >= SCALING_MIN_BUILD_MS):
             problems.append(f"the build does not scale: {speedup}x at {scaling['threads']} threads ({path.relative_to(tree)})")
     return problems
 

@@ -256,7 +256,7 @@ def launch(tree: Path, work: Path, env: dict[str, str], module_args: list[str], 
     python = tree / "pipeline/orchestrator/.venv/bin/python"
     state = work / "state"  # what the sandbox binds; the run's instance one level below, so the gates' instances
     engine_state = state / "main"  # (<dir>-<name>, beside it) are bound too
-    state.mkdir(exist_ok=True)
+    engine_state.mkdir(parents=True, exist_ok=True)  # the scripted agent logs here
     locks = Path(os.environ.get("ACCEL_HOST_LOCK_DIR") or SMOKE_HOME / "locks")
     instance = f"smoke_{os.getpid()}"
     inside = {

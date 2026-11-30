@@ -67,13 +67,12 @@ def test_a_stop_report_a_repair_call_or_a_timeout_fails_the_run(tmp_path):
     assert any("timed out" in p for p in problems(CLEAN_LOG, tmp_path / "c", rc=None))
 
 
-@pytest.mark.pipeline_smoke
-@pytest.mark.skipif(not os.environ.get("ACCEL_RUN_PIPELINE_SMOKE"), reason="builds a clean tree and runs the pipeline: set ACCEL_RUN_PIPELINE_SMOKE=1")
-@pytest.mark.parametrize("threads, speedup, flagged", [(8, 1.04, True), (8, 4.4, False), (2, 1.04, False)])
-def test_a_serial_build_fails_the_run_only_where_threads_could_speed_it_up(tmp_path, threads, speedup, flagged):
+@pytest.mark.parametrize("threads, speedup, build_ms, flagged",
+                         [(8, 1.04, 3000, True), (8, 4.4, 3000, False), (2, 1.04, 3000, False), (8, 1.04, 400, False)])
+def test_a_serial_build_fails_the_run_only_where_threads_could_speed_it_up(tmp_path, threads, speedup, build_ms, flagged):
     gate = tmp_path / "pipeline/artifacts/tpch/q14/duckdb/gates/aux_bench_sweep.json"
     gate.parent.mkdir(parents=True)
-    gate.write_text(json.dumps({"thread_scaling": {"threads": threads, "build_speedup_at_N_vs_1": speedup}}))
+    gate.write_text(json.dumps({"thread_scaling": {"threads": threads, "build_speedup_at_N_vs_1": speedup, "build_ms_at_1": build_ms}}))
     assert bool(smoke_report.serial_builds(tmp_path)) is flagged
 
 
