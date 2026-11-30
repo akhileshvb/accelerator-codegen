@@ -63,8 +63,8 @@ int main(int argc, char **argv) {
     const auto &entry = h::Lookup(query);
     const auto tuples = h::SuiteTuples(entry);
     std::vector<std::string> references;
-    if (tuples.empty()) references.push_back(h::SqlPair(entry).first);
-    for (const auto &tuple : tuples) references.push_back(h::SqlPair(entry, tuple).first);
+    if (tuples.empty()) references.push_back(h::ReferenceSql(entry));
+    for (const auto &tuple : tuples) references.push_back(h::ReferenceSql(entry, tuple));
     const auto suite_dir = h::Env("ACCEL_SUITE_DIR");
     try {
       h::DatabaseCopy copy;
