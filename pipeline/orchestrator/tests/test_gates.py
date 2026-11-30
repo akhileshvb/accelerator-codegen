@@ -325,17 +325,35 @@ def test_a_pass_recorded_under_older_checks_does_not_count(stamp_config):
     assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_unit")
 
 
+def test_a_gates_own_output_is_left_out_of_the_stamp_it_is_judged_by(stamp_config, monkeypatch):
+    model = stamp_config.repo_root / "accelerators/demo/q5/config/cost_model.json"
+    monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {"cost_model_config": "accelerators/demo/q5/config/cost_model.json"})
+    (outputs,) = gates._gate_outputs(stamp_config, STAMP_WORKLOAD, 5, "aux_exit")
+    assert outputs == model and gates._gate_outputs(stamp_config, STAMP_WORKLOAD, 5, "aux_unit") == []
+    before = current_stamp(stamp_config, STAMP_WORKLOAD, 5, exclude=[outputs])
+    write(stamp_config, "accelerators/demo/q5/config/cost_model.json", "{}")  # the calibration ran
+    assert current_stamp(stamp_config, STAMP_WORKLOAD, 5, exclude=[outputs]) == before
+    assert current_stamp(stamp_config, STAMP_WORKLOAD, 5) != before
+
+
 def test_a_background_pass_under_older_checks_is_not_reused(stamp_config):
     finished(stamp_config, "aux_unit")
     write(stamp_config, "eval/harness/rules.cpp", "// the harness changed\n")
     assert reusable_background_result(stamp_config, STAMP_WORKLOAD, 5, "aux_unit") is None
 
 
-def test_the_exit_run_is_reused_across_acceptance_stages_but_not_the_iteration_tier(stamp_config):
-    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", current_stamp(stamp_config, STAMP_WORKLOAD, 5), change_kind="implementation")
+def test_the_acceptance_exit_run_is_reused_by_every_tier_and_the_iteration_tiers_only_by_itself(stamp_config):
+    stamp = current_stamp(stamp_config, STAMP_WORKLOAD, 5)
+    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", stamp, change_kind="implementation")
     assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
-    assert not passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
+    record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", stamp, change_kind="optimization")  # lighter: does not void it
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
+
+
+def test_an_iteration_tier_exit_run_does_not_stand_for_the_acceptance_tier(stamp_config):
     record_pass(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", current_stamp(stamp_config, STAMP_WORKLOAD, 5), change_kind="optimization")
+    assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="optimization")
     assert not passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", change_kind="audit")
 
 
@@ -670,7 +688,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
     monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {"aux_bench_target": "bench_aux", "aux_bench_suites": "lineitem_only"})
     monkeypatch.setattr(gates, "host_info", lambda *a: {"embedded": True})
-    cfg = SimpleNamespace(repo_root=repo, build_dir=tmp_path / "build")
+    cfg = SimpleNamespace(repo_root=repo, build_dir=tmp_path / "build", quick_tier=QuickTierConfig(profile_run_budget_sec=12.0))
     instance = {"engine_instance": "i-quick", "engine_state_dir": "/state-quick", "dataset": "/subset"}
     return Bench(cfg, {"engine_name": "fake", "benchmark_name": "acme"}, 3, instance), tmp_path / "host.log"
 
@@ -716,10 +734,10 @@ def test_the_outermost_perf_command_goes_through_the_host(bench, monkeypatch):
 def test_the_profile_samples_read_write_and_build(bench, monkeypatch):
     b, _ = bench
     calls = []
-    monkeypatch.setattr(perf_bench, "profile_hit_path", lambda cmd, env, **kw: calls.append(("hit", cmd[-1], env["ACCEL_AUX_WRITE_FREQUENCIES"], kw["hit_us"])) or {"status": "ok"})
+    monkeypatch.setattr(perf_bench, "profile_hit_path", lambda cmd, env, **kw: calls.append(("hit", cmd[-1], env["ACCEL_AUX_WRITE_FREQUENCIES"], kw["hit_us"], kw["run_budget_sec"])) or {"status": "ok"})
     monkeypatch.setattr(perf_bench, "profile_build", lambda cmd, env, **kw: calls.append(("build",)) or {"status": "ok"})
     assert set(b.profile(5.0)) == {"read", "write", "build"}
-    assert calls[0][:3] == ("hit", "0", "0") and calls[0][3] == 250.0
+    assert calls[0][:3] == ("hit", "0", "0") and calls[0][3] == 250.0 and calls[0][4] == 12.0  # the config's run budget
     assert calls[1][:3] == ("hit", "50", "50") and calls[1][3] == pytest.approx(575.0)  # the mix's measured time per operation
     assert calls[2] == ("build",)
 
@@ -1033,6 +1051,13 @@ def test_run_profile_defaults_to_the_subset_instance(config, monkeypatch):
     out = profile(config, monkeypatch, {"read": OK, "write": OK, "build": OK})
     assert out["scale"] == "subset" and not loaded
     assert FakeBench.instances == [{"engine_instance": "i", "engine_state_dir": "/s", "dataset": "/d"}]
+
+
+def test_a_profile_of_unchanged_code_is_not_sampled_again(config, monkeypatch):
+    first = profile(config, monkeypatch, {"read": OK, "write": OK, "build": OK})
+    FakeProfiles.result = {"read": {"status": "error", "reason": "would fail if it ran"}}
+    assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6)) == first
+    assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6, scale="full"))["status"] == "fail"  # another scale: sampled
 
 
 def test_a_full_profile_runs_on_the_full_dataset_in_an_instance_of_its_own(config, monkeypatch):

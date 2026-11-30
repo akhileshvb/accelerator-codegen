@@ -998,6 +998,9 @@ def cmd_status(args) -> int:
 
 
 def cmd_timeline(args) -> int:
+    if not args.run_dir.is_dir():
+        print(f"{args.run_dir}: the run directory is gone (pruned or never created)", file=sys.stderr)
+        return 1
     print(runlog.write_timeline(args.run_dir.resolve()))
     return 0
 

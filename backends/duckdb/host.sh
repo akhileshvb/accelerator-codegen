@@ -43,13 +43,19 @@ cmd_up() {
 
 cmd_down() { rm -rf "${STATE}"; }
 
-cmd_load() { # schema.sql [constraints.sql]
-  local schema="$1" constraints="${2:-}" tbl table
-  : "${ACCEL_DATASET_DIR:?}"
-  if [[ -f "${STATE}/loaded" && "$(cat "${STATE}/loaded")" == "${ACCEL_DATASET_DIR}" ]]; then
-    return 0
-  fi
-  rm -f "${DB}" "${DB}.wal"
+# The loaded database of one (schema, constraints, dataset) is built once per state parent directory and copied (a
+# reflink where the filesystem has them) into each instance's state: a run's instances all hold the same data.
+load_key() { # schema.sql [constraints.sql]
+  {
+    cat "$@"
+    realpath "${ACCEL_DATASET_DIR}"
+    find "${ACCEL_DATASET_DIR}" -maxdepth 1 -type f -printf '%f %s %T@\n' | sort
+  } | sha256sum | cut -c1-24
+}
+
+build_loaded_db() { # target schema.sql [constraints.sql]
+  local target="$1" schema="$2" constraints="${3:-}" tbl table
+  rm -f "${target}" "${target}.wal"
   {
     cat "${schema}"
     # in the schema's table order, so a foreign key's referenced table is loaded first
@@ -58,7 +64,27 @@ cmd_load() { # schema.sql [constraints.sql]
       [[ ! -s "${tbl}" ]] || echo "COPY ${table} FROM '${tbl}' (DELIMITER '|', HEADER false, ALLOW_QUOTED_NULLS false);"  # an empty table loads as empty
     done
     [[ -z "${constraints}" ]] || cat "${constraints}"
-  } | duckdb_cli "${DB}"
+  } | duckdb_cli "${target}"
+}
+
+cmd_load() { # schema.sql [constraints.sql]
+  local schema="$1" constraints="${2:-}" cache key
+  : "${ACCEL_DATASET_DIR:?}"
+  if [[ -f "${STATE}/loaded" && "$(cat "${STATE}/loaded")" == "${ACCEL_DATASET_DIR}" ]]; then
+    return 0
+  fi
+  cache="$(dirname "${STATE}")/load-cache"
+  key="$(load_key "${schema}" ${constraints:+"${constraints}"})"
+  mkdir -p "${cache}"
+  (
+    flock 9
+    [[ -s "${cache}/${key}.duckdb" ]] || {
+      build_loaded_db "${cache}/${key}.tmp" "${schema}" "${constraints}"
+      mv "${cache}/${key}.tmp" "${cache}/${key}.duckdb"
+    }
+  ) 9>"${cache}/${key}.lock"
+  rm -f "${DB}" "${DB}.wal"
+  cp --reflink=auto "${cache}/${key}.duckdb" "${DB}"
   echo "${ACCEL_DATASET_DIR}" >"${STATE}/loaded"
 }
 

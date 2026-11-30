@@ -18,7 +18,8 @@ Stamps: run_gate records the code stamp (layout.code_stamp) of every passing gat
 caller skips a gate. A pass also carries the check version (check_version): the digest of the files that define
 the checks (gate scripts, harness), which the code stamp leaves out. Timing gates (TIMING_GATES) measure acceptance
 numbers: they are reused only from a run of the same stage's acceptance tier, never from another stage and never
-from the iteration tier. The exit run is reused by any stage's acceptance tier, as the code is unchanged.
+from the iteration tier. The exit run of the acceptance tier is reused by any stage, the iteration tier's included,
+as the code is unchanged; the iteration tier's own pass is reused only by the iteration tier.
 
 The quick check is the seconds-level inner loop: incremental build, the query's tests, a subset differential.
 run_quick_check runs the quick_check gate on the test databases (data.ensure_cut_datasets) and turns its result
@@ -432,7 +433,8 @@ def run_gate(
         count=gate_count,
     )
     started = time.monotonic()
-    stamp_before = current_stamp(pipeline_config, workload, query)
+    outputs = _gate_outputs(pipeline_config, workload, query, gate_name)
+    stamp_before = current_stamp(pipeline_config, workload, query, exclude=outputs)
     limits = {"cancel": cancel, "timeout_s": timeout_s}
     proc = _run_gate_script(
         script, query, pipeline_config.repo_root, gate_env, **{k: v for k, v in limits.items() if v is not None}
@@ -483,9 +485,10 @@ def run_gate(
         phase_timings=data["phase_timings"],
     )
     result = GateResult(name=gate_name, status=status, data=data, path=out_json if out_json.is_file() else None)
-    unchanged = bool(stamp_before) and current_stamp(pipeline_config, workload, query) == stamp_before
+    unchanged = bool(stamp_before) and current_stamp(pipeline_config, workload, query, exclude=outputs) == stamp_before
     if status == "pass" and unchanged and out_dir is None:
-        record_pass(pipeline_config, workload, query, gate_name, stamp_before, change_kind=change_kind, result=out_json)
+        record_pass(pipeline_config, workload, query, gate_name, current_stamp(pipeline_config, workload, query),
+                    change_kind=change_kind, result=out_json)
     if gate_name in ("aux_bench_sweep", "aux_exit"):
 
         bench = data if gate_name == "aux_bench_sweep" else read_json(Path(data.get("phases", {}).get("bench", {}).get("result", "")))
@@ -1100,6 +1103,7 @@ TIMING_GATES = frozenset({
     "aux_bench_sweep", "aux_cost_model_calibrate", "aux_speedup_verification", "baseline", "fairness", "profile", "sf10",
 })
 ACCEPTANCE_TIER_GATES = frozenset({"aux_exit"})
+OUTPUT_GATES = frozenset({"aux_exit", "aux_cost_model_calibrate"})  # the gates that write the query's cost model
 CHECK_FILES = ("pipeline/gates/*", "eval/harness/*", "backends/*/tests/harness/*",
                "pipeline/orchestrator/accel_pipeline/quick.py", "pipeline/orchestrator/accel_pipeline/write_cost.py")  # what defines the checks
 
@@ -1112,10 +1116,19 @@ def check_version(repo_root: Path) -> str:
     return digest.hexdigest()[:16]
 
 
-def current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> str:
-    """The code stamp of this query's tree now."""
+def current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, *, exclude: Sequence[Path] = ()) -> str:
+    """The code stamp of this query's tree now (`exclude`: files left out of it)."""
     bench = str(workload.get("benchmark_name") or "")
-    return code_stamp(pipeline_config.repo_root, query_dir=query_dir(bench, query) if bench else "")
+    return code_stamp(pipeline_config.repo_root, query_dir=query_dir(bench, query) if bench else "", exclude=exclude)
+
+
+def _gate_outputs(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, gate: str) -> list[Path]:
+    """The files in the query's tree that `gate` writes as its result (a calibration's cost model): they change the
+    stamp during the run without being a change of the code the gate judged."""
+    if gate not in OUTPUT_GATES:
+        return []
+    model = resolve_workload_paths(pipeline_config, workload, query).get("cost_model_config")
+    return [pipeline_config.repo_root / model] if model else []
 
 
 def _stamps_path(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> Path:
@@ -1140,7 +1153,17 @@ def record_pass(pipeline_config: PipelineConfig, workload: dict[str, Any], query
              "result": str(result or "")}
     with path.with_suffix(".lock").open("a") as lock:  # parallel gates record concurrently
         fcntl.flock(lock, fcntl.LOCK_EX)
-        path.write_text(json.dumps({**_read(path), gate: entry}, indent=2), encoding="utf-8")
+        recorded = _read(path)
+        if _covers(recorded.get(gate) or {}, gate, entry, change_kind):
+            return
+        path.write_text(json.dumps({**recorded, gate: entry}, indent=2), encoding="utf-8")
+
+
+def _covers(held: dict[str, str], gate: str, new: dict[str, str], change_kind: str) -> bool:
+    """A pass of an acceptance-tier gate on the same code and checks already stands for the iteration tier's, which
+    checks less: recording the lighter pass would void it."""
+    return (gate in ACCEPTANCE_TIER_GATES and change_kind == ITERATION_TIER and held.get("change_kind") != ITERATION_TIER
+            and held.get("stamp") == new["stamp"] and held.get("check_version") == new["check_version"])
 
 
 def passed_at_current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, gate: str,
@@ -1154,7 +1177,7 @@ def passed_at_current_stamp(pipeline_config: PipelineConfig, workload: dict[str,
     if entry.get("check_version") != check_version(pipeline_config.repo_root):
         return False
     if gate in ACCEPTANCE_TIER_GATES:
-        return ITERATION_TIER not in (change_kind, entry.get("change_kind"))
+        return entry.get("change_kind") != ITERATION_TIER or change_kind == ITERATION_TIER
     if gate in TIMING_GATES:
         return bool(change_kind) and change_kind != ITERATION_TIER and entry.get("change_kind") == change_kind
     return True
@@ -1354,6 +1377,7 @@ def _failure(data: dict[str, Any], timings: dict[str, float]) -> Failure:
 
 SANITIZERS = ("thread", "address")
 PROFILE_SECONDS = 8.0  # of each sampled loop in run_profile (read, write)
+PROFILE_CACHE_FILE = "run_profile.cache.json"  # the last profile: unchanged code is not sampled again
 SANITIZER_TIMEOUT_SEC = 3600  # the first instrumented build of a worker; later checks are incremental
 
 
@@ -1458,6 +1482,11 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
     profiler that cannot run, is a failure to fix or report; a server engine is not applicable."""
     checked = run_quick_check(pipeline_config, workload, query, differential=False)
     instance = saved_report(pipeline_config, workload, query).get("instance")
+    cache = _passed_stamp_path(pipeline_config, workload, query).with_name(PROFILE_CACHE_FILE)
+    key = _result_stamp(pipeline_config, workload, query, [f"run_profile:{scale}:{PROFILE_SECONDS}"], False)
+    cached = _read_profile_cache(cache, key)
+    if checked.status == "pass" and cached:
+        return cached
     if checked.status != "pass" or not instance:
         return render_quick_result(checked) if checked.status != "pass" else json.dumps(
             {"status": "fail", "summary": "no quick_check instance to profile in: run quick_check first"})
@@ -1477,8 +1506,20 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
         return json.dumps({"status": "fail", "failure": render_failure(failure)}, indent=2)
     from accel_pipeline.optimization import bench as perf_bench
 
-    return json.dumps({"status": "pass", "scale": scale,
-                       **{f"{path}_path": perf_bench.render_for_agent(p).splitlines() for path, p in profiles.items()}}, indent=2)
+    result = json.dumps({"status": "pass", "scale": scale,
+                         **{f"{path}_path": perf_bench.render_for_agent(p).splitlines() for path, p in profiles.items()}}, indent=2)
+    if key:
+        cache.write_text(json.dumps({"key": key, "result": result}), encoding="utf-8")
+    return result
+
+
+def _read_profile_cache(path: Path, key: str) -> str:
+    """The profile of this code, scale and sampling when the last run_profile took it ("" when it was another)."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return saved["result"] if key and saved.get("key") == key else ""
 
 
 def _full_instance(workload: dict[str, Any], quick_instance: dict[str, str]) -> dict[str, str]:
@@ -1694,7 +1735,8 @@ class Bench:
             with tempfile.TemporaryDirectory(prefix="accel-bench-") as work:
                 out[path] = perf_bench.profile_hit_path(
                     self.command(pct), self.env(work, 1, pct), cwd=self.cfg.repo_root, runner=self.host.perf_runner(), hit_us=op_us,
-                    run_us=_run_us(row), loop_seconds=seconds, diagnostics=row if pct == 0 else None)
+                    run_us=_run_us(row), loop_seconds=seconds, run_budget_sec=self.cfg.quick_tier.profile_run_budget_sec,
+                    diagnostics=row if pct == 0 else None)
         with tempfile.TemporaryDirectory(prefix="accel-bench-") as work:
             out["build"] = perf_bench.profile_build(self.command(), self.env(work, 1), cwd=self.cfg.repo_root,
                                                     runner=self.host.perf_runner())

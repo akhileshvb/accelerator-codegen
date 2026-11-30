@@ -55,6 +55,11 @@ def test_status_shows_a_pause_and_a_finished_run(tmp_path):
     assert "stage:  finished" in runlog.render_status(make_run(tmp_path / "b", done, stage_events(*STAGES)))
 
 
+def test_timeline_of_a_pruned_run_directory_says_it_is_gone(tmp_path, capsys):
+    assert cli.main(["timeline", str(tmp_path / "pruned")]) == 1
+    assert "run directory is gone" in capsys.readouterr().err
+
+
 def test_status_of_an_empty_directory_says_so(tmp_path):
     assert "no pipeline state yet" in runlog.render_status(tmp_path)
 
