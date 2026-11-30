@@ -7,7 +7,7 @@
 // lives under
 //
 //   accelerators/<bench>/q<N>/postgres/
-//     aux/catalog.cpp          libaccelerator_codegen: catalog registrar
+//     aux/register.cpp         libaccelerator_codegen: catalog registrar
 //     extension/scan.cpp       MODULE accelerator_codegen_pg: SPI scans, Runtime,
 //                              argument decoding, "aux" executor registrar
 //     extension/functions.cpp  MODULE: PG_FUNCTION_INFO_V1 shims + the
