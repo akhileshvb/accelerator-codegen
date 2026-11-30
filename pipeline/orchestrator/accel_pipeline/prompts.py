@@ -328,6 +328,7 @@ def _aux_keys(cfg: PipelineConfig, workload: dict[str, Any], query: int, stage: 
     keys = {
         "shared_docs_reference": build_shared_docs_reference("pipeline", stage),
         "agent_boundary": "See `pipeline/prompts/aux_state/shared/agent_boundary.md` (read it if needed).",
+        "critic_checks": read_text(cfg.pipeline_root / "prompts" / "aux_state" / "shared" / "critic_checks.md"),
         "analysis_json": stage_analysis_json(analysis, stage),
         "implementation_context_json": compact_json(analysis_for_implementation(analysis)) if analysis else "{}",
         "audit_context_json": compact_json(analysis_for_audit(analysis)) if analysis else "{}",

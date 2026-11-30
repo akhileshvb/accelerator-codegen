@@ -1606,7 +1606,7 @@ COMMON = ["verus_sql", "playbook_append"]
 PROVER = ["verus_verify", "verus_test", "prooflib_verify", "prooflib_publish", "backend_addition_record", *COMMON]
 STAGE_TOOLS: dict[str, list[str]] = {
     "verus_spec_audit": ["verus_sql"],
-    "verus_analysis": ["verus_check_inputs", *COMMON],
+    "verus_analysis": ["verus_check_inputs", "verus_update_analysis", *COMMON],
     "verus_critic": ["verus_check_inputs", "verus_sql"],
     "verus_obligations_audit": ["verus_sql", "verus_check_inputs"],
     "verus_tests": ["verus_validate_tests", "verus_sql"],
@@ -1660,6 +1660,22 @@ def _tool(name: str = "", *, read_only: bool = False) -> Callable[[Callable[...,
 def verus_check_inputs(ctx: VerusContext) -> Any:
     """Check inputs/q.inputs with sql2verus: accepted (and its obligations) or the refusal."""
     return check_inputs(ctx)
+
+
+@_tool()
+def verus_update_analysis(ctx: VerusContext, operations: list[dict[str, Any]]) -> Any:
+    """Edit analysis/analysis.json in place with JSON Patch operations: [{"op": "replace"|"add"|"remove", "path":
+    "/maintenance/orders", "value": "..."}] ("/" separated keys, list indexes, "-" appends). Use it for revisions
+    instead of a patch that restates the old text; nothing is written when an operation cannot apply."""
+    from accel_pipeline.mcp import PatchError, apply
+
+    path = ctx.ws / "analysis" / "analysis.json"
+    try:
+        patched = apply(json.loads(path.read_text(encoding="utf-8")), operations)
+    except (OSError, ValueError, PatchError) as exc:
+        return {"applied": False, "error": str(exc)}
+    path.write_text(json.dumps(patched, indent=2) + "\n", encoding="utf-8")
+    return {"applied": True, "operations": len(operations)}
 
 
 @_tool(read_only=True)
@@ -1740,7 +1756,7 @@ def _backend_addition_record(ctx: VerusContext, engine: str, helper: str, reason
 
 TOOLS: dict[str, Callable[..., str]] = {
     f.__name__: f
-    for f in (verus_check_inputs, verus_sql, verus_validate_tests, verus_glue_check, verus_verify, verus_test,
+    for f in (verus_check_inputs, verus_update_analysis, verus_sql, verus_validate_tests, verus_glue_check, verus_verify, verus_test,
               verus_bench, verus_profile, _prooflib_verify, _prooflib_publish, _playbook_append,
               _backend_addition_record)
 }

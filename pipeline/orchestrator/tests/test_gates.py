@@ -382,13 +382,14 @@ def test_build_lock_is_exclusive(tmp_path):
     assert order == ["first", "second"]
 
 
-def finished(stamp_config, gate, *, status="pass", stamp_end=None, stamp_start=None):
+def finished(stamp_config, gate, *, status="pass", stamp_end=None, stamp_start=None, stamp_run_end=None):
     state_path = gates._state_path(stamp_config, STAMP_WORKLOAD, 5, gate)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     current = current_stamp(stamp_config, STAMP_WORKLOAD, 5)
     state_path.write_text(json.dumps({
         "gate": gate, "status": status, "data": {"status": status, "reason": "r"},
         "stamp_start": stamp_start or current, "stamp_end": stamp_end or current,
+        "stamp_run_end": stamp_run_end or current,
         "check_version": check_version(stamp_config.repo_root),
     }))
 
@@ -409,6 +410,17 @@ def test_a_stale_background_stamp_triggers_a_rerun(stamp_config):
 def test_code_that_moved_during_the_run_is_not_reused_even_if_it_moved_back(stamp_config):
     finished(stamp_config, "aux_correctness", stamp_start="another-stamp")
     assert reusable_background_result(stamp_config, STAMP_WORKLOAD, 5, "aux_correctness") is None
+
+
+def test_a_background_exit_run_survives_the_cost_model_it_calibrated(stamp_config, monkeypatch):
+    monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {"cost_model_config": "accelerators/demo/q5/config/cost_model.json"})
+    outputs = gates._gate_outputs(stamp_config, STAMP_WORKLOAD, 5, "aux_exit")
+    before = current_stamp(stamp_config, STAMP_WORKLOAD, 5, exclude=outputs)
+    write(stamp_config, "accelerators/demo/q5/config/cost_model.json", "{}")  # written by the run
+    finished(stamp_config, "aux_exit", stamp_start=before, stamp_run_end=before)
+    assert reusable_background_result(stamp_config, STAMP_WORKLOAD, 5, "aux_exit").status == "pass"
+    write(stamp_config, "accelerators/demo/q5/module.cpp", "// edited\n")
+    assert reusable_background_result(stamp_config, STAMP_WORKLOAD, 5, "aux_exit") is None
 
 
 def test_a_failed_or_missing_background_run_is_never_reused(stamp_config):
@@ -465,7 +477,8 @@ def test_an_agent_requests_a_background_gate_and_the_orchestrator_starts_it_once
     assert background_status(stamp_config, STAMP_WORKLOAD, 5, "aux_unit")["status"] == "died"
 
 
-def test_an_agent_waiting_for_its_running_background_gate_is_not_idle(stamp_config):
+def test_an_agent_waiting_for_its_running_background_gate_is_not_idle(stamp_config, monkeypatch):
+    monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {})
     state = start_background_gate(stamp_config, STAMP_WORKLOAD, 5, "aux_exit", workload_name="tpch_q5_aux")
     path = gates._state_path(stamp_config, STAMP_WORKLOAD, 5, "aux_exit")
     path.write_text(json.dumps({**state, "argv": [sys.executable, "-c", "import time; time.sleep(3)"]}))

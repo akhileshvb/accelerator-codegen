@@ -67,10 +67,18 @@ Decide:
    `vstd` `HashMap` / `Vec` behind an `Arc` is NOT persistent: updating it
    copies it. Name the persistent structure for each part of the state.
 
+**Before you write, test the design against the critic's checks.** An independent critic judges the analysis
+with exactly the estimates and checks below and sends a failing design back for a full revision, which costs
+as much as the first pass. Do the estimates for your design yourself and fix what fails before writing:
+
+{{include:shared/critic_checks.md}}
+
 Write `inputs/q.inputs` and `analysis/analysis.json`:
 `{"aux_state": "...", "keys": "...", "read_path": "...", "maintenance": {"<table>": "..."}, "rescans": "...", "complexity": {"state_bytes": "...", "build": "...", "write": "...", "read": "..."}, "widths": "...", "proof": "...", "final_answer_cache": null | "justification", "risks": ["..."]}`.
 Run `verus_check_inputs` until sql2verus accepts the inputs, and read the
 obligations it returns: they are what the kernel will be proved against.
+Change `analysis.json` after the first write with `verus_update_analysis` (JSON Patch on the
+fields to change: a revision names what changes, not the old text); never rewrite the file for a revision.
 
 Feedback from the previous round: {{feedback}}
 
