@@ -69,6 +69,14 @@ Taxonomy: `taxonomy_index.md`, then `aux_state_taxonomy.md` / `aux_state_design.
 
 `performance_hypotheses`: maintenance fan-out, likely actions, initial cost model, eligibility rules, and the low-level plan for the read path (vector width and fallback, layout, prefetch). `files_to_create` per `generated_layout.md`.
 
+## Before you finish: the critic's checks
+
+An independent critic re-measures this analysis and fails it on any check below; a `revise` costs a
+full revision pass. Walk your selected design through each check yourself, with numbers, and fix what
+fails before you write the file:
+
+{{critic_checks}}
+
 {{agent_boundary}}
 
 {{constraints}}
