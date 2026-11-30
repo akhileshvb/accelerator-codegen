@@ -1,4 +1,4 @@
-#include "backends/duckdb/bench/aux_benchmark_sweep_session.hpp"
+#include "backends/duckdb/reference/bench/aux_benchmark_sweep_session.hpp"
 #include "eval/bench/driver/bench_cli.hpp"
 #include "eval/bench/driver/measured_cpus.hpp"
 #include "eval/bench/driver/profile_window.hpp"
@@ -6,7 +6,7 @@
 #include "eval/harness/tpch_rf.hpp"
 #include "backends/duckdb/api/duckdb_runtime.hpp"
 #include "backends/duckdb/api/register.hpp"
-#include "backends/duckdb/bench/aux_benchmark_diagnostics.hpp"
+#include "backends/duckdb/reference/bench/aux_benchmark_diagnostics.hpp"
 #include "catalog/query_catalog.hpp"
 #include "eval/bench/tpch/single-threaded/tpch_arg_variants.hpp"
 

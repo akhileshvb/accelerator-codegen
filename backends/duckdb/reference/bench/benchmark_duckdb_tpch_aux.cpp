@@ -3,7 +3,7 @@
 // DB from ACCEL_TPCH_DB; substitution parameters are drawn per run
 // (ACCEL_BENCH_ARG_SEED, ACCEL_BENCH_VARY_ARGS); write schedule from
 // ACCEL_AUX_WRITE_FREQUENCIES / ACCEL_AUX_WRITE_INTERVALS, else ACCEL_Q<N>_WRITE_FREQUENCY_PCT.
-#include "backends/duckdb/bench/aux_benchmark_sweep_session.hpp"
+#include "backends/duckdb/reference/bench/aux_benchmark_sweep_session.hpp"
 #include "eval/bench/driver/bench_cli.hpp"
 #include "eval/tests/test_support/db_paths.hpp"
 
