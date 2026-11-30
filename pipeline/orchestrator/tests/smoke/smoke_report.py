@@ -104,7 +104,7 @@ def coverage_notes(tree: Path) -> list[str]:
 def verify(tree: Path, work: Path, rc: int | None, timings: list[tuple[str, float]],
            marks: list[tuple[float, str]]) -> int:
     log = (work / "pipeline.log").read_text(errors="replace")
-    calls_file = work / "state" / "agent_calls.jsonl"
+    calls_file = work / "state" / "main" / "agent_calls.jsonl"
     calls = [json.loads(l) for l in calls_file.read_text().splitlines()] if calls_file.is_file() else []
     problems = problems_of(log, tree, calls, rc)
     print("\n" + timing_table(marks, timings))
@@ -121,7 +121,7 @@ def verify(tree: Path, work: Path, rc: int | None, timings: list[tuple[str, floa
 
 def evidence(work: Path, tree: Path) -> str:
     """Everything a case asserts on: the pipeline log, what the tools answered the agent, the pipeline's events."""
-    parts = [work / "pipeline.log", work / "state" / "agent_tools.log", *tree.glob("pipeline/artifacts/*/q*/*/pipeline_events.jsonl")]
+    parts = [work / "pipeline.log", work / "state" / "main" / "agent_tools.log", *tree.glob("pipeline/artifacts/*/q*/*/pipeline_events.jsonl")]
     return "\n".join(p.read_text(errors="replace") for p in parts if p.is_file())
 
 

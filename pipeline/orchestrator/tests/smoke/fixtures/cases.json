@@ -17,6 +17,7 @@
   },
   "data_race": {
     "about": "a data race in the maintenance path; the agent's thread-sanitizer quick_check reports it",
+    "not_applicable": {"postgres": "a server engine's host cannot build an instrumented variant: the sanitizer check skips"},
     "expect": [
       "\\[tool quick_check\\].*sanitizer report\\(s\\) with a frame in the query's own directory"
     ],

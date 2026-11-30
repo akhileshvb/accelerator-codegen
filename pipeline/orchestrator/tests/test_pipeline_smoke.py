@@ -97,7 +97,7 @@ def test_case_is_decided_when_its_messages_appear_or_the_misbehaviour_gets_throu
 
 
 def test_case_verdicts(tmp_path, capsys):
-    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "main").mkdir(parents=True)
     (tmp_path / "pipeline.log").write_text("refused: run quick_check first\n[repair] code failure in quick_check\n")
     assert smoke_report.verify_case("c", CASE, tmp_path, tmp_path, []) == 0
     (tmp_path / "pipeline.log").write_text("=== stage: optimization ===\n")
