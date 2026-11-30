@@ -1087,10 +1087,11 @@ def test_host_bootstrap_works_on_the_declining_module_and_puts_the_querys_own_ba
 
 
 def test_a_query_run_needs_the_engines_shipped_harnesses_and_names_the_onboarding_stage(tmp_path):
+    engine = "toydb"
     with pytest.raises(StageStopped, match="no workload harnesses.*--stage host_bootstrap"):
-        eb.require_harnesses(tmp_path, "duckdb")
-    assert "no workload harnesses" in (tmp_path / "pipeline/artifacts/engines/duckdb/host_bootstrap/stop_report.md").read_text()
-    harness = tmp_path / "backends/duckdb/tests/harness"
+        eb.require_harnesses(tmp_path, engine)
+    assert "no workload harnesses" in (tmp_path / f"pipeline/artifacts/engines/{engine}/host_bootstrap/stop_report.md").read_text()
+    harness = tmp_path / f"backends/{engine}/tests/harness"
     harness.mkdir(parents=True)
-    (harness / "test_duckdb_differential.cpp").write_text("")
-    eb.require_harnesses(tmp_path, "duckdb")
+    (harness / f"test_{engine}_differential.cpp").write_text("")
+    eb.require_harnesses(tmp_path, engine)
