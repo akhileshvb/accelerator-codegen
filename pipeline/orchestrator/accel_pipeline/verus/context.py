@@ -70,6 +70,7 @@ class VerusContext:
     engine: str
     runner_target: str  # the engine backend's Verus kit runner (CMake target and binary name)
     runner_modes: list[str]  # what it implements
+    primary_keys_sql: str  # the runner's sql mode lists the database's primary keys with it
     work_db_suffix: str  # a database copy's file suffix
     repo_root: str  # build tree
     pipeline_root: str
@@ -191,6 +192,7 @@ def build_context(pipeline_config: Any, workload: dict[str, Any], workload_name:
         engine=engine,
         runner_target=runner["target"],
         runner_modes=runner["modes"],
+        primary_keys_sql=runner["primary_keys_sql"],
         work_db_suffix=str(query_host["work_db_suffix"]),
         repo_root=str(root),
         pipeline_root=str(pipeline_config.pipeline_root),

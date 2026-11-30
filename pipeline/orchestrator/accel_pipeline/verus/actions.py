@@ -498,7 +498,7 @@ def db_copy(ctx: VerusContext, which: str, tag: str) -> Path:
 
 
 def _primary_keys(ctx: VerusContext, db: str) -> list[str]:
-    res = _runner(ctx, ["sql", db, data_sql(ctx)["primary_keys_sql"], "10000"], timeout=120)
+    res = _runner(ctx, ["sql", db, ctx.primary_keys_sql, "10000"], timeout=120)
     if "rows" not in res:
         raise RuntimeError(f"reading the keys of {db}: {str(res.get('error'))[:500]}")
     return [f"ALTER TABLE {table} ADD {text}" for table, text in res["rows"]]

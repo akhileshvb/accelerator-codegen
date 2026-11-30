@@ -37,7 +37,7 @@
     },
     "verus_runner": {
       "type": "object",
-      "required": ["target", "modes"],
+      "required": ["target", "modes", "primary_keys_sql"],
       "additionalProperties": false,
       "properties": {
         "target": {
@@ -49,6 +49,10 @@
           "type": "array",
           "items": {"type": "string"},
           "description": "The modes it implements (first argument): validate, differential, snapshots, bench, bench_writes, sql, exec, record."
+        },
+        "primary_keys_sql": {
+          "type": "string",
+          "description": "A statement the runner's sql mode runs, listing (table_name, constraint_text) of the database's PRIMARY KEY constraints, constraint_text being the `PRIMARY KEY (...)` clause an ALTER TABLE ... ADD accepts."
         }
       }
     },
@@ -571,10 +575,6 @@
           "type": "string",
           "minLength": 1,
           "description": "sqlglot dialect name of the engine's SQL (the dialect names sqlglot lists): the statements data tools emit are transpiled to it."
-        },
-        "primary_keys_sql": {
-          "type": "string",
-          "description": "A statement listing (table_name, constraint_text) of the database's PRIMARY KEY constraints, constraint_text being the `PRIMARY KEY (...)` clause an ALTER TABLE ... ADD accepts."
         },
         "catalog_columns_sql": {
           "type": "string",

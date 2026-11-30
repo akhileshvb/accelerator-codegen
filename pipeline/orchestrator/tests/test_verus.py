@@ -24,7 +24,7 @@ def _ctx(tmp: Path) -> VerusContext:
     (ws / "crate" / "src").mkdir(parents=True)
     return VerusContext(
         query=21, workload_name="w", benchmark="tpch", engine="engine", runner_target="runner", runner_modes=[],
-            work_db_suffix=".db", repo_root=str(tmp / "root"), pipeline_root=str(REPO / "pipeline"),
+        primary_keys_sql="", work_db_suffix=".db", repo_root=str(tmp / "root"), pipeline_root=str(REPO / "pipeline"),
         build_dir=str(tmp / "build"), lib_dir=str(tmp / "lib"), crate="tpch_q21_vgen", accel_id="tpch_q21_vgen",
         ffi_prefix="tpchq21vgen", query_sql="", schema_sql="", test_db="", bench_db="", run_dir=str(tmp / "run"),
         workspace=str(ws), artifacts=str(tmp / "art"), settings={})
