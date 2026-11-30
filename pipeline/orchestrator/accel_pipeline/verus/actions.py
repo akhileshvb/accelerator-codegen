@@ -759,7 +759,7 @@ def sql(ctx: VerusContext, query: str, max_rows: int = 50, iteration: bool = Fal
 
 
 class _IterationSql:
-    """data_shape_stats.Runner over the iteration dataset (in-process DuckDB scans it fast: exact statistics)."""
+    """data_shape_stats.Runner over the iteration dataset (the runner scans it in process: exact statistics)."""
 
     sample_rows = 10**12
 

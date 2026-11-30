@@ -197,13 +197,15 @@ python -m accel_pipeline.pack --pack tpch_aux_parallel  # many runs, one worker 
   edits, ...) and must be stopped by its guardrail; `xfail` marks in `pipeline/orchestrator/tests/smoke/fixtures/cases.json`
   are guardrails not built yet. The happy path fails on any stage, gate or repair round that did not go clean.
 - The Verus pipeline (`--mode verus`) runs on the run's `--engine` (default: the workload's first): the engine's profile
-  names its Verus kit runner (`query_host.verus_runner_target`) and its SQL facts, and everything engine-specific goes
+  names its Verus kit runner (`query_host.verus_runner`) and its SQL facts, and everything engine-specific goes
   through `backends/<engine>/host.sh`. It needs `scripts/install_verus.sh` once (`accel check --mode verus` says what is
   missing), and its first run compiles sql2verus (about 5 minutes, cached in `~/.cache/accel_verus`). Its agent steps
   are sandboxed one by one, so the run itself is on the host: `accel canary --mode verus` builds the tree with
   `scripts/make_verus_clean_tree.sh --rev REV --no-env` (a hand-made clean tree: `scripts/make_verus_clean_tree.sh DEST`),
   and `accel smoke --mode verus` replays the reference kit of the query as the agents' work
   (`pipeline/orchestrator/tests/smoke/verus_replay.py`): every gate runs for real, no model is called.
+  An engine whose backend lacks a runner mode the gates call is refused by `accel check --mode verus` before any build
+  (the Postgres runner has `validate`, `differential` and `snapshots` but not `bench`, `bench_writes`, `sql`, `exec`, `record`).
 - `accel smoke` and `accel canary` run from a source checkout (their fixtures are not in clean trees). Add a
   workload or engine as fixture data next to them; the known-good accelerator is taken from the revision under test.
   `ACCEL_HOST_LOCK_DIR` should name the lock directory of the real runs
