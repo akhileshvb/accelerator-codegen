@@ -325,6 +325,17 @@ def test_a_pass_recorded_under_older_checks_does_not_count(stamp_config):
     assert passed_at_current_stamp(stamp_config, STAMP_WORKLOAD, 5, "aux_unit")
 
 
+def test_a_gates_own_output_is_left_out_of_the_stamp_it_is_judged_by(stamp_config, monkeypatch):
+    model = stamp_config.repo_root / "accelerators/demo/q5/config/cost_model.json"
+    monkeypatch.setattr(gates, "resolve_workload_paths", lambda *a: {"cost_model_config": "accelerators/demo/q5/config/cost_model.json"})
+    (outputs,) = gates._gate_outputs(stamp_config, STAMP_WORKLOAD, 5, "aux_exit")
+    assert outputs == model and gates._gate_outputs(stamp_config, STAMP_WORKLOAD, 5, "aux_unit") == []
+    before = current_stamp(stamp_config, STAMP_WORKLOAD, 5, exclude=[outputs])
+    write(stamp_config, "accelerators/demo/q5/config/cost_model.json", "{}")  # the calibration ran
+    assert current_stamp(stamp_config, STAMP_WORKLOAD, 5, exclude=[outputs]) == before
+    assert current_stamp(stamp_config, STAMP_WORKLOAD, 5) != before
+
+
 def test_a_background_pass_under_older_checks_is_not_reused(stamp_config):
     finished(stamp_config, "aux_unit")
     write(stamp_config, "eval/harness/rules.cpp", "// the harness changed\n")

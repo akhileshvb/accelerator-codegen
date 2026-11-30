@@ -433,7 +433,8 @@ def run_gate(
         count=gate_count,
     )
     started = time.monotonic()
-    stamp_before = current_stamp(pipeline_config, workload, query)
+    outputs = _gate_outputs(pipeline_config, workload, query, gate_name)
+    stamp_before = current_stamp(pipeline_config, workload, query, exclude=outputs)
     limits = {"cancel": cancel, "timeout_s": timeout_s}
     proc = _run_gate_script(
         script, query, pipeline_config.repo_root, gate_env, **{k: v for k, v in limits.items() if v is not None}
@@ -484,9 +485,10 @@ def run_gate(
         phase_timings=data["phase_timings"],
     )
     result = GateResult(name=gate_name, status=status, data=data, path=out_json if out_json.is_file() else None)
-    unchanged = bool(stamp_before) and current_stamp(pipeline_config, workload, query) == stamp_before
+    unchanged = bool(stamp_before) and current_stamp(pipeline_config, workload, query, exclude=outputs) == stamp_before
     if status == "pass" and unchanged and out_dir is None:
-        record_pass(pipeline_config, workload, query, gate_name, stamp_before, change_kind=change_kind, result=out_json)
+        record_pass(pipeline_config, workload, query, gate_name, current_stamp(pipeline_config, workload, query),
+                    change_kind=change_kind, result=out_json)
     if gate_name in ("aux_bench_sweep", "aux_exit"):
 
         bench = data if gate_name == "aux_bench_sweep" else read_json(Path(data.get("phases", {}).get("bench", {}).get("result", "")))
@@ -1101,6 +1103,7 @@ TIMING_GATES = frozenset({
     "aux_bench_sweep", "aux_cost_model_calibrate", "aux_speedup_verification", "baseline", "fairness", "profile", "sf10",
 })
 ACCEPTANCE_TIER_GATES = frozenset({"aux_exit"})
+OUTPUT_GATES = frozenset({"aux_exit", "aux_cost_model_calibrate"})  # the gates that write the query's cost model
 CHECK_FILES = ("pipeline/gates/*", "eval/harness/*", "backends/*/tests/harness/*",
                "pipeline/orchestrator/accel_pipeline/quick.py", "pipeline/orchestrator/accel_pipeline/write_cost.py")  # what defines the checks
 
@@ -1113,10 +1116,19 @@ def check_version(repo_root: Path) -> str:
     return digest.hexdigest()[:16]
 
 
-def current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> str:
-    """The code stamp of this query's tree now."""
+def current_stamp(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, *, exclude: Sequence[Path] = ()) -> str:
+    """The code stamp of this query's tree now (`exclude`: files left out of it)."""
     bench = str(workload.get("benchmark_name") or "")
-    return code_stamp(pipeline_config.repo_root, query_dir=query_dir(bench, query) if bench else "")
+    return code_stamp(pipeline_config.repo_root, query_dir=query_dir(bench, query) if bench else "", exclude=exclude)
+
+
+def _gate_outputs(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, gate: str) -> list[Path]:
+    """The files in the query's tree that `gate` writes as its result (a calibration's cost model): they change the
+    stamp during the run without being a change of the code the gate judged."""
+    if gate not in OUTPUT_GATES:
+        return []
+    model = resolve_workload_paths(pipeline_config, workload, query).get("cost_model_config")
+    return [pipeline_config.repo_root / model] if model else []
 
 
 def _stamps_path(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> Path:

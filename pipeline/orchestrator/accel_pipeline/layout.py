@@ -794,16 +794,15 @@ def is_relevant(path: str, query_dir: str) -> bool:
 
 def code_stamp(repo_root: Path, *, query_dir: str = "", extra: Sequence[str] = (), exclude: Sequence[Path] = ()) -> str:
     """Digest of HEAD plus the relevant uncommitted files for `query_dir` (repo-relative), mixed with `extra`;
-    `exclude`: directories that are never source (an engine instance's state, its scratch), wherever they lie.
-    "" when the tree is not a git checkout: no stamp matches anything."""
-    skipped = [str(d.resolve().relative_to(repo_root.resolve())) + "/" for d in exclude
-               if d.resolve().is_relative_to(repo_root.resolve())]
+    `exclude`: files and directories that are never source (an engine instance's state, its scratch, a gate's own
+    output), wherever they lie. "" when the tree is not a git checkout: no stamp matches anything."""
+    skipped = [str(d.resolve().relative_to(repo_root.resolve())) for d in exclude if d.resolve().is_relative_to(repo_root.resolve())]
     try:
         digest = hashlib.sha256(git(repo_root, "rev-parse", "HEAD"))
     except (OSError, subprocess.CalledProcessError):
         return ""
     for path, signature in sorted((tree_snapshot(repo_root) or {}).items()):
-        if is_relevant(path, query_dir) and not path.startswith(tuple(skipped)):
+        if is_relevant(path, query_dir) and not any(path == one or path.startswith(one + "/") for one in skipped):
             digest.update(f"\0{path}\0{signature}".encode())
     for item in extra:
         digest.update(f"\0{item}".encode())
