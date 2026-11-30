@@ -94,7 +94,7 @@ cp .env.example .env                      # then set OPENROUTER_API_KEY and the 
 . pipeline/orchestrator/.venv/bin/activate
 accel check tpch_q3_aux --engine <engine> # preflight, no model call
 accel smoke --engine <engine>             # scripted agent, no model call
-accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models.yaml   # real models, costs money
+accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-sol.yaml   # real models, costs money
 ```
 
 `scripts/bootstrap.sh` checks the prerequisites, installs the orchestrator into a venv, builds the capture fork (first run: the

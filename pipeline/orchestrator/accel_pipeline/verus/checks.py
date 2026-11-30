@@ -38,7 +38,7 @@ def runner(ctx: VerusContext) -> list[str]:
     """The engine's Verus kit runner implements every mode the pipeline's gates call."""
     missing = [mode for mode in actions.RUNNER_MODES if mode not in ctx.runner_modes]
     return [f"the {ctx.engine} backend's Verus kit runner ({ctx.runner_target}) lacks the modes {', '.join(missing)}: the "
-            f"gates call them (eval/tests/verus_kit/verus_kit_runner.cpp is the DuckDB implementation)"] if missing else []
+            f"gates call them; an engine whose profile lists every mode has a complete runner to follow"] if missing else []
 
 
 def agents(ctx: VerusContext) -> list[str]:
