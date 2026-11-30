@@ -51,7 +51,7 @@ Plot scripts take an optional output directory, for example `python3 eval/experi
 | Engine backends (DuckDB, PostgreSQL, MySQL): generic registry and dispatch, no query named | `backends/<engine>/{state,engine,api,tests}`; engine-specific eval drivers in `tests/harness`, `bench` | the `engine_backend` pipeline run (or people) |
 | Shared primitives (copy-on-write containers, SQL value semantics) and the Verus proof library | `accelerators/prims`, `accelerators/prooflib` | pipeline tools `primitive_publish`, `prooflib_publish` (additions only) |
 | Per-query accelerators | `accelerators/<bench>/q<N>/` | the query pipeline runs |
-| SQL workloads | `workloads/<bench>/{schema.sql,q<N>.sql}` | people |
+| Workloads: schema, query templates, parameter domains | `workloads/<bench>/` ([Bring your own workload](#bring-your-own-workload)) | people |
 | Evaluation: differential harness, tests, comparison and benchmark drivers | `eval/{harness,tests,compare,bench}` | people |
 | Pipeline: orchestrator, prompts, gates, config, artifacts | `pipeline/` | people |
 
@@ -70,7 +70,7 @@ accelerators/prooflib/ shared Verus proof library
 accelerators/<bench>/ common/, verus_world/, q<N>/
   q<N>/               cost_model.hpp  layout.hpp  <engine>/{base,aux}/  verus_kit/<crate>/
                       config/[verus/]  tests/  bench/
-workloads/<bench>/    schema.sql, q<N>.sql   (tpch, sec_edgar)
+workloads/<bench>/    workload.yaml schema.sql queries/q<N>.sql   (tpch, sec_edgar, kestrel)
 eval/                 harness/ tests/ compare/ bench/, experiments/ (paper experiments)
 pipeline/             orchestrator/ config/ prompts/ gates/ templates/ verus/ clean_tree/
 scripts/              build, calibration, data-loading and layout-check scripts
@@ -93,13 +93,60 @@ scripts/bootstrap.sh tpch <engine>        # an engine under backends/; idempoten
 cp .env.example .env                      # then set OPENROUTER_API_KEY and the lines bootstrap printed
 . pipeline/orchestrator/.venv/bin/activate
 accel check tpch_q3_aux --engine <engine> # preflight, no model call
-accel smoke --engine <engine>             # scripted agent, no model call
+accel smoke --workload tpch_q14_aux --engine <engine>   # scripted agent, no model call
 accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-sol.yaml   # real models, costs money
 ```
 
 `scripts/bootstrap.sh` checks the prerequisites, installs the orchestrator into a venv, builds the capture fork (first run: the
-long step), generates the TPC-H SF1 database, the `.tbl` files and the test database under `$ACCEL_DATA_DIR` (default `.data/`),
+long step), generates the TPC-H SF1 `.tbl` files, loads them into the iteration database and makes the test database under `$ACCEL_DATA_DIR` (default `.data/`),
 and builds the engine backend. Its header lists the environment overrides and `--no-build`.
+
+## Bring your own workload
+
+A workload is one directory, `workloads/<bench>/`. A team copies `workloads/kestrel/` (small, synthetic, with NULLs,
+decimals, dates and text keys), swaps in its own schema, query templates, parameter domains and data, and runs; nothing
+under `pipeline/`, `eval/` or `scripts/` changes. Everything the pipeline derives from it (the reference SQL of a query,
+the argument lists, the test database, the registrations) is generated.
+
+```
+workloads/kestrel/
+  workload.yaml          the facts: engines, datasets, data files, production profile, per-query parameters and their domains
+  schema.sql             CREATE TABLE statements, in load order (a foreign key's table first); NOT NULL and keys are enforced
+  schema_constraints.sql optional: statements applied after loading (e.g. ALTER ... SET NOT NULL)
+  queries/q1.sql         one template per query, parameters as $1..$n in the order workload.yaml declares them
+  test_db_subset.sql     optional: your own test-database cut; absent, a generic join-closed sample is made
+```
+
+`workload.yaml` (see `workloads/kestrel/workload.yaml`, annotated):
+
+| key | role |
+|---|---|
+| `engines` | the engines it runs on (a list, or `{aux: [...], base: [...]}`) |
+| `datasets` | the environment variable that holds each database path: `iteration` (default `ACCEL_<BENCH>_DB`), `test`, and an optional larger `scale` database (which adds the scale gate) |
+| `data` | `format` (`tbl`: `<table>.tbl`, `|`-separated, a trailing `|`; or `csv` with a header) and an optional `generator` command (`{dir}`, `{scale}`) that makes the files when `ACCEL_DATASET_DIR` has none |
+| `production` | the data the accelerator must serve in production: `scale` (growth over the iteration data), `fixed` tables, and the application's `writes` in prose |
+| `aux_bench_sweep` | `suites`: the write suite of the aux bench |
+| `domains` | named value lists the parameters draw from |
+| `queries.<N>.parameters` | per `$n`: `name`, SQL `type`, and one domain form (below); `aux:` holds settings and optimization guidance only the aux workload takes |
+
+Domain forms: `choice: [..]` (or a name under `domains`), `int: [lo, hi]`, `decimal: [lo, hi, step]` (`decimals: n` fixes the printed
+digits), `date: [lo, hi]` with `step: day|month|year`, `month_in: [lo, hi]`, `derived: "<param> + <n> month|year|day"` or
+`{from: <param>, map: {..}}`, `format: "%{a|b}-{1..9}%"` for text and LIKE patterns, and `expr: "0.0001 / sf"` over variables
+such as the scale factor. `unique_in: <group>` makes parameters of a group differ (Q16's sizes), `default:` pins the reference
+binding, `nullable: true` says a parameter may be NULL. One sampler (`eval/harness/gen_params.py <bench> [sets] [seed]`)
+draws every argument list; C++ accelerators, Verus kits, tests and benches all take the same one.
+
+Run it:
+
+```bash
+scripts/bootstrap.sh kestrel duckdb                      # loads the data files in schema order (ACCEL_DATASET_DIR = yours)
+accel check kestrel_q1_aux --engine duckdb               # the workload bundle, the data, the engine
+accel run kestrel_q1_aux --dry-run                       # every stage prompt rendered, no model call
+```
+
+A query's workload name is `<bench>_q<N>` (the stateless kernel) or `<bench>_q<N>_aux` (the aux-state accelerator); add
+`--mode verus` for the Verus pipeline. The pipeline's own policy (gates, write paths, allowed commands) lives in
+`pipeline/config/` with defaults that name no benchmark.
 
 ## Build
 
