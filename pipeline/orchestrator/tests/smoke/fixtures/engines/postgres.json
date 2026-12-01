@@ -1,4 +1,7 @@
 {
   "environment": {},
-  "base_sources": ["backends/{engine}"]
+  "base_sources": [
+    "backends/{engine}",
+    ":(exclude)backends/{engine}/reference"
+  ]
 }

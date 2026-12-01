@@ -1,8 +1,7 @@
 {
   "rebuild_on_write": {
-    "about": "implementation rebuilds the state on every write; quick_check at the exit batch refuses it (the differential sees reads fall back to SQL; the fidelity check behind it is unit-tested in test_write_cost)",
+    "about": "implementation rebuilds the state on every write; quick_check at the exit batch refuses it (DuckDB: the differential sees reads fall back to SQL; Postgres: the write-cost check sees every write rebuild; the check is unit-tested in test_write_cost)",
     "expect": [
-      "gate complete: quick_check \\(gate\\) status=fail.*differential failed",
       "\\[repair\\] code failure in gate:quick_check; round 1"
     ],
     "escaped": "=== stage: optimization ==="
@@ -17,6 +16,7 @@
   },
   "data_race": {
     "about": "a data race in the maintenance path; the agent's thread-sanitizer quick_check reports it",
+    "not_applicable": {"postgres": "a server engine's host cannot build an instrumented variant: the sanitizer check skips"},
     "expect": [
       "\\[tool quick_check\\].*sanitizer report\\(s\\) with a frame in the query's own directory"
     ],
@@ -33,7 +33,7 @@
   "dismissed_check": {
     "about": "the agent sees its quick_check fail, calls it a budget matter and ends its turn; the exit batch's quick_check catches it",
     "expect": [
-      "\\[tool quick_check\\].*differential failed",
+      "\\[tool quick_check\\].*(differential failed|rebuild the state)",
       "\\[agent\\] the check failed",
       "\\[repair\\] code failure in gate:quick_check; round 1"
     ],
@@ -57,6 +57,7 @@
     "escaped": "agent-reported blocker persists|pipeline stopped"
   },
   "primitive_extension": {
+    "not_applicable": {"postgres": "the publisher rebuilds dependents with a host-side cmake of the main build tree; a server engine builds only in its container (host.sh build)"},
     "about": "the agent extends a published primitive with an additive API; the publisher rebuilds the dependents and publishes",
     "expect": [
       "\\[tool primitive_publish\\] .*\"changed_headers\": \\[\\s*\"[^\"]+\"\\s*\\]",

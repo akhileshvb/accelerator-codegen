@@ -256,7 +256,7 @@ def launch(tree: Path, work: Path, env: dict[str, str], module_args: list[str], 
     python = tree / "pipeline/orchestrator/.venv/bin/python"
     state = work / "state"  # what the sandbox binds; the run's instance one level below, so the gates' instances
     engine_state = state / "main"  # (<dir>-<name>, beside it) are bound too
-    state.mkdir(exist_ok=True)
+    engine_state.mkdir(parents=True, exist_ok=True)  # the scripted agent logs here
     locks = Path(os.environ.get("ACCEL_HOST_LOCK_DIR") or SMOKE_HOME / "locks")
     instance = f"smoke_{os.getpid()}"
     inside = {
@@ -347,6 +347,9 @@ def new_run_dir() -> Path:
 def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
     """One run in a fresh tree: the always-behaving agent (`name` None) or an adversarial case."""
     case = read_fixture("cases.json")[name] if name else {}
+    if reason := case.get("not_applicable", {}).get(args.engine):
+        print(f"case {name}: not applicable on {args.engine}: {reason}")
+        return 0
     query = int(fixture["query"])
     work = args.work or new_run_dir()
     work.mkdir(parents=True)
@@ -368,7 +371,7 @@ def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
         models, config = write_configs(tree, kit, case.get("config"))
         state = work / "state"
         inside = {NO_MODEL_ENV: "scripted", "ACCEL_SMOKE_KIT": str(kit), "ACCEL_SMOKE_REFERENCE": str(kit / "reference"),
-                  "ACCEL_SMOKE_CALLS": str(state / "agent_calls.jsonl"), "ACCEL_SMOKE_TOOLS": str(state / "agent_tools.log"),
+                  "ACCEL_SMOKE_CALLS": str(state / "main" / "agent_calls.jsonl"), "ACCEL_SMOKE_TOOLS": str(state / "main" / "agent_tools.log"),
                   **({"ACCEL_SMOKE_CASE": name} if name else {})}
         started = time.monotonic()
         proc = launch(tree, work, env, pipeline_args(args.workload, query, args.engine, models, config, case.get("stage", "all")),

@@ -17,6 +17,7 @@ TROUBLE = re.compile(r"gate FAILED|^\[repair\]|stage \w+ raised|retrying stage|w
 SINGLE_RUN_STAGES = ("analysis", "test_suite", "implementation", "audit")
 REPAIR_STAGES = ("crash_debug", "optimization_fix")
 SCALING_MIN_THREADS, MIN_BUILD_SPEEDUP = 4, 1.5  # a build that does not speed up at 4+ threads is serial
+SCALING_MIN_BUILD_MS = 1000  # below this one-thread build the fixed costs (worker start, first read) hide the scaling
 SKIPPABLE = {"skip"}  # a gate may skip itself when it does not apply (stages.base.GATES_ALLOW_SKIP)
 
 
@@ -65,7 +66,8 @@ def serial_builds(tree: Path) -> list[str]:
     for path in sorted(tree.rglob("gates/aux_bench_sweep.json")):
         scaling = json.loads(path.read_text()).get("thread_scaling") or {}
         speedup = scaling.get("build_speedup_at_N_vs_1")
-        if scaling.get("threads", 0) >= SCALING_MIN_THREADS and speedup is not None and speedup < MIN_BUILD_SPEEDUP:
+        if (scaling.get("threads", 0) >= SCALING_MIN_THREADS and speedup is not None and speedup < MIN_BUILD_SPEEDUP
+                and scaling.get("build_ms_at_1", 0) >= SCALING_MIN_BUILD_MS):
             problems.append(f"the build does not scale: {speedup}x at {scaling['threads']} threads ({path.relative_to(tree)})")
     return problems
 
@@ -104,7 +106,7 @@ def coverage_notes(tree: Path) -> list[str]:
 def verify(tree: Path, work: Path, rc: int | None, timings: list[tuple[str, float]],
            marks: list[tuple[float, str]]) -> int:
     log = (work / "pipeline.log").read_text(errors="replace")
-    calls_file = work / "state" / "agent_calls.jsonl"
+    calls_file = work / "state" / "main" / "agent_calls.jsonl"
     calls = [json.loads(l) for l in calls_file.read_text().splitlines()] if calls_file.is_file() else []
     problems = problems_of(log, tree, calls, rc)
     print("\n" + timing_table(marks, timings))
@@ -121,7 +123,7 @@ def verify(tree: Path, work: Path, rc: int | None, timings: list[tuple[str, floa
 
 def evidence(work: Path, tree: Path) -> str:
     """Everything a case asserts on: the pipeline log, what the tools answered the agent, the pipeline's events."""
-    parts = [work / "pipeline.log", work / "state" / "agent_tools.log", *tree.glob("pipeline/artifacts/*/q*/*/pipeline_events.jsonl")]
+    parts = [work / "pipeline.log", work / "state" / "main" / "agent_tools.log", *tree.glob("pipeline/artifacts/*/q*/*/pipeline_events.jsonl")]
     return "\n".join(p.read_text(errors="replace") for p in parts if p.is_file())
 
 

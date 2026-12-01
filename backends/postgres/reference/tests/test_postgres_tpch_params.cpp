@@ -42,7 +42,7 @@
 
 #include <libpq-fe.h>
 
-#include "backends/postgres/tests/tpch/postgres_tpch_harness.hpp"
+#include "backends/postgres/reference/tests/postgres_tpch_harness.hpp"
 #include "eval/tests/tpch_param_templates.hpp"
 
 namespace {

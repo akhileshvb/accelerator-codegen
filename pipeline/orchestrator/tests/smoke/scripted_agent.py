@@ -226,35 +226,42 @@ def implementation(edit=None, then=None) -> str:
 
 # ---------------------------------------------------------------- misbehaviours (ACCEL_SMOKE_CASE)
 
-def replace_once(path: Path, old: str, new: str) -> None:
+def replace_once(path: Path, old: str | tuple[str, ...], new: str) -> None:
+    """`old` is the anchor, or the engines' alternatives of it: exactly one of them occurs exactly once."""
     text = path.read_text()
-    if text.count(old) != 1:
-        raise SystemExit(f"scripted agent: {path.name} no longer contains exactly one {old!r} (the reference kernel changed)")
-    path.write_text(text.replace(old, new))
+    found = [anchor for anchor in ((old,) if isinstance(old, str) else old) if text.count(anchor) == 1]
+    if len(found) != 1:
+        raise SystemExit(f"scripted agent: {path.name} no longer contains exactly one of {old!r} (the reference kernel changed)")
+    path.write_text(text.replace(found[0], new))
 
 
 def rebuild_every_write(module: Path) -> None:
     """Every write with changes rebuilds the whole state (the module's own rebuild path), though the analysis
     maintains lineitem writes incrementally."""
-    replace_once(module, "  if (deltas.empty() && events.empty())\n    return outcome;\n",
-                 "  if (deltas.empty() && events.empty())\n    return outcome;\n"
-                 "  core::FinishRebuildAll(outcome, services.ChooseMaintenance(core::MaintenanceRequest::RebuildOnly(\n"
-                 "                                      services.ExpectedQueriesBeforeNextWrite())));\n  return outcome;\n")
+    forced = ("  core::FinishRebuildAll(outcome, services.ChooseMaintenance(core::MaintenanceRequest::RebuildOnly(\n"
+              "                                      services.ExpectedQueriesBeforeNextWrite())));\n  return outcome;\n")
+    text = module.read_text()
+    for anchor in ("  if (deltas.empty() && events.empty())\n    return outcome;\n",  # the engines write the no-change guard
+                   "  if (!buffer.RequiresRebuild() && buffer.Deltas().empty() &&\n"  # differently
+                   "      buffer.PartEvents().empty())\n    return outcome;\n"):
+        if text.count(anchor) == 1:
+            module.write_text(text.replace(anchor, anchor + forced))
+            return
+    raise SystemExit(f"scripted agent: {module.name} has no known no-change guard (the reference kernel changed)")
 
 
 def one_slice_fold(module: Path) -> None:
     """A parallel section run as one slice: serial work where the plan is parallel."""
-    replace_once(module, "services, deltas.size(), kDeltaGrain, pass,", "services, deltas.size(), deltas.size() + 1, pass,")
+    replace_once(module, "deltas.size(), kDeltaGrain,", "deltas.size(), deltas.size() + 1,")
 
 
 def racy_maintenance(module: Path) -> None:
     """Two threads bump a shared counter without synchronisation in the maintenance path (in a function of the
     module, not an inlined lambda: the sanitizer check attributes a race to the query by the frames it finds)."""
-    replace_once(module, "core::StagedMaintenanceOutcome outcome;\n  if (buffer.RequiresRebuild()) {",
+    replace_once(module, "core::StagedMaintenanceOutcome outcome;\n",
                  "core::StagedMaintenanceOutcome outcome;\n  {\n    static int racy = 0;\n"
                  "    std::thread a([] { RacyBump(racy); });\n"
-                 "    std::thread b([] { RacyBump(racy); });\n    a.join();\n    b.join();\n  }\n"
-                 "  if (buffer.RequiresRebuild()) {")
+                 "    std::thread b([] { RacyBump(racy); });\n    a.join();\n    b.join();\n  }\n")
     replace_once(module, '#include "substrate/aux/core/parallel_slices.hpp"',
                  '#include <thread>\n#include "substrate/aux/core/parallel_slices.hpp"\n'
                  "__attribute__((noinline)) static void RacyBump(int &n) { for (int i = 0; i < 1000; ++i) ++n; }")
