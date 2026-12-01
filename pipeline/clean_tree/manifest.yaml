@@ -17,6 +17,10 @@
 
 skeleton: pipeline/clean_tree/skeleton
 
+# generated library code a tree may ship (make_clean_tree.sh with CLEAN_TREE_LIBRARY=1): the demo's primitives
+library:
+  - accelerators/prims/**
+
 keep:
   - substrate/**
   - cmake/**
@@ -39,9 +43,6 @@ keep:
   - eval/tests/test_scratch_dir.cpp
   - eval/tests/test_versioned_aux_store_caps.cpp
   - eval/tests/test_verus_world_commits.cpp
-  - eval/tests/make_sec_edgar_test_db.cpp
-  - eval/tests/make_tpch_test_db.cpp
-  - eval/tests/make_test_db.cpp
   - eval/tests/tpch_fuzz_writes.hpp
   - eval/tests/test_support/db_paths.hpp
   - eval/tests/test_support/result_compare.hpp
@@ -53,6 +54,7 @@ keep:
   - eval/harness/slot_gates.*
   - eval/harness/param_source.*
   - eval/harness/param_sets.py
+  - eval/harness/gen_params.py
   # engine-neutral eval drivers: result plotting, comparison drivers, benchmark data and parameters
   - eval/compare/*.py
   - eval/compare/*.sh
@@ -71,7 +73,6 @@ generated:
   # grown from the skeleton by primitive_publish / prooflib_publish
   - accelerators/*/**
   # each query's kernel inputs, written by the analysis stage and kept so that the kit regenerates
-  - workloads/*/q*.inputs
   - pipeline/verus/prooflib_provenance.jsonl
   - pipeline/verus/spec_audits.jsonl
   - pipeline/verus/playbook/**

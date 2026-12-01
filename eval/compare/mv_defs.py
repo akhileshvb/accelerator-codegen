@@ -1,7 +1,7 @@
 """Materialized-view baseline for the TPC-H accelerators on Postgres: one parameter-agnostic view set per query.
 
 Each query gets views that answer EVERY parameter set of the workload's TPC-H substitution domain
-(gen_tpch_params.py), not one fixed set: the views group by the columns the parameters filter on, and the
+(workloads/tpch/workload.yaml, eval/harness/gen_params.py), not one fixed set: the views group by the columns the parameters filter on, and the
 read (READ[q], the same $n verus arguments as the kit's SQL) filters / aggregates the views.  Views pg_ivm can
 maintain are IMMVs (pgivm.create_immv: maintained by triggers inside every writing statement).  The rest
 (Q21, Q22: NOT EXISTS, aggregate subqueries) are plain materialized views that the writer refreshes in the
@@ -15,10 +15,12 @@ fresh as the IMMVs' and the accelerators'.
 The views live in the base tables' schema (names mv_q*), so a session reads them with search_path = schema.
 """
 import argparse, os, re, sys, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from concurrent.futures import ThreadPoolExecutor
 
 # static helper tables (never written by the workload): the LIKE domains of Q9 and Q13
-COLORS = None  # filled from gen_tpch_params.COLORS
+COLORS = None  # the `colors` domain of workloads/tpch/workload.yaml
 AUX = {
     "mv_q9_colors": ("color text PRIMARY KEY", lambda: [(c,) for c in COLORS]),
     "mv_q13_patterns": ("pat text PRIMARY KEY", lambda: [(f"%{a}%{b}%",) for a in W1 for b in W2]),
@@ -399,14 +401,9 @@ def refresh_for(tables, kind=None, queries=None):
 
 def _load_domains():
     global COLORS, W1, W2
-    import contextlib, io
-    argv, sys.argv = sys.argv, sys.argv[:1]  # the generator parses sys.argv and prints a draw at import
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            import gen_tpch_params as G
-    finally:
-        sys.argv = argv
-    COLORS, W1, W2 = G.COLORS, G.WORD1, G.WORD2
+    import yaml
+    domains = yaml.safe_load(open(os.path.join(ROOT, "workloads", "tpch", "workload.yaml")))["domains"]
+    COLORS, W1, W2 = domains["colors"], domains["comment_words_1"], domains["comment_words_2"]
 
 
 def connect(a, schema):
@@ -499,14 +496,14 @@ def cmd_drop(a):
 
 
 def edge_sets(q):
-    """Parameter sets at the ends of the substitution domain (gen_tpch_params.py), where a view's built-in
-    filters (date windows, discount / quantity ranges) are tightest: [{"params", "verus"}]."""
+    """Parameter sets at the ends of the substitution domain (workloads/tpch/workload.yaml), where a view's built-in
+    filters (date windows, discount / quantity ranges) are tightest: [{"params", "args"}]."""
     D = lambda s: f"DATE '{s}'"
     m3 = lambda s: f"{int(s[:4]) + (int(s[5:7]) + 2) // 12}-{(int(s[5:7]) + 2) % 12 + 1:02d}-01"
     m1 = lambda s: f"{int(s[:4]) + int(s[5:7]) // 12}-{int(s[5:7]) % 12 + 1:02d}-01"
     y1 = lambda s: f"{int(s[:4]) + 1}{s[4:]}"
     out = []
-    add = lambda p, v: out.append({"params": p, "verus": v})
+    add = lambda p, v: out.append({"params": p, "args": v})
     if q == 1:
         for x in (60, 120): add({"delta": x}, f"{x}")
     elif q == 3:
@@ -546,8 +543,8 @@ def cmd_check(a):
     bad = 0
     for q in qs:
         for s in spec[str(q)]["sets"] + (edge_sets(q) if a.edges else []):
-            t = time.perf_counter(); cur.execute(R.base_sql(q, s["verus"], "postgres")); b = cur.fetchall(); tb = time.perf_counter() - t
-            t = time.perf_counter(); cur.execute(mv_sql(q, s["verus"])); m = cur.fetchall(); tm = time.perf_counter() - t
+            t = time.perf_counter(); cur.execute(R.base_sql(q, s["args"], "postgres")); b = cur.fetchall(); tb = time.perf_counter() - t
+            t = time.perf_counter(); cur.execute(mv_sql(q, s["args"])); m = cur.fetchall(); tm = time.perf_counter() - t
             ok = R.same(R.canon("postgres", b, False), R.canon("postgres", m, False))
             bad += not ok
             print(f"Q{q:<3} {'ok  ' if ok else 'DIFF'} rows {len(b):5}/{len(m):<5} base {tb * 1e3:9.1f} ms  mv {tm * 1e3:8.2f} ms  {s['params']}", flush=True)

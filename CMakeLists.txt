@@ -37,8 +37,8 @@ include(BaseQuery)
 include(GeneratedSources)
 include(Backend)
 
-# TPC-H query instances (workloads/tpch/instances/seed_N/NN.sql) read by the accelerator tests and benchmarks.
-add_compile_definitions(ACCEL_TPCH_INSTANCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/workloads/tpch/instances")
+# TPC-H query instances (accelerators/tpch/instances/seed_N/NN.sql) read by the accelerator tests and benchmarks.
+add_compile_definitions(ACCEL_TPCH_INSTANCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/accelerators/tpch/instances")
 # The tree the parameter generators (eval/bench/<workload>/gen_params.py) are run from; ACCEL_SRC_DIR in the environment overrides it.
 add_compile_definitions(ACCEL_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
@@ -109,36 +109,21 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/accelerators/prims/tests/test_prims.cpp")
     endif()
 endif()
 
-# Test databases: for every workloads/<name>/test_db_subset.sql, the fixture
-# <name>_test_db builds a fresh small DuckDB file under ACCEL_TEST_DB_DIR from the
-# workload's source DB, so tests never depend on a shared database that may be stale
-# or modified by other runs. Exits 77 (skip) when the source is missing or empty;
-# tests needing the DB then skip too.
-if(TARGET duckdb_sibling)
-    file(GLOB _accel_test_db_subsets CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/test_db_subset.sql")
-    foreach(_subset IN LISTS _accel_test_db_subsets)
-        get_filename_component(_dir "${_subset}" DIRECTORY)
+# Test databases: for every workloads/<name>/workload.yaml, the fixture <name>_test_db_fixture builds a fresh small
+# DuckDB file under ACCEL_TEST_DB_DIR from the workload's source DB (ACCEL_<NAME>_DB) with scripts/make_test_db.py:
+# the tables of its schema.sql, then the cut's rows (its test_db_subset.sql, or the generic cut). Tests never depend on
+# a shared database that may be stale or modified by other runs. Exits 77 (skip) when the source is missing; tests
+# needing the DB then skip too.
+if(BUILD_TESTING)
+    find_package(Python3 COMPONENTS Interpreter)
+    file(GLOB _accel_workloads CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/workload.yaml")
+    foreach(_spec IN LISTS _accel_workloads)
+        get_filename_component(_dir "${_spec}" DIRECTORY)
         get_filename_component(_workload "${_dir}" NAME)
-        # A benchmark's own maker when it has one, else the generic one (source ACCEL_<BENCH>_DB).
-        set(_maker eval/tests/make_${_workload}_test_db.cpp)
-        set(_maker_args)
-        if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_maker}")
-            set(_maker eval/tests/make_test_db.cpp)
-            set(_maker_args ${_workload})
-        endif()
-        add_executable(make_${_workload}_test_db ${_maker})
-        target_link_libraries(make_${_workload}_test_db PRIVATE accelerator_codegen duckdb_sibling)
-        target_include_directories(make_${_workload}_test_db PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/accelerators)
-        if(BUILD_TESTING)
-            # Builds the maker first: a build that only produced the backend's own targets still has it.
-            add_test(NAME ${_workload}_test_db_maker
-                     COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target make_${_workload}_test_db)
-            set_tests_properties(${_workload}_test_db_maker PROPERTIES FIXTURES_SETUP ${_workload}_test_db_maker)
-            add_test(NAME ${_workload}_test_db_fixture
-                     COMMAND make_${_workload}_test_db ${_maker_args} "${_subset}" "${ACCEL_TEST_DB_DIR}/${_workload}_test.duckdb")
-            set_tests_properties(${_workload}_test_db_fixture PROPERTIES
-                FIXTURES_SETUP ${_workload}_test_db FIXTURES_REQUIRED ${_workload}_test_db_maker
-                SKIP_RETURN_CODE 77)
-        endif()
+        add_test(NAME ${_workload}_test_db_fixture
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/make_test_db.py ${_workload}
+                         "${ACCEL_TEST_DB_DIR}/${_workload}_test.duckdb")
+        set_tests_properties(${_workload}_test_db_fixture PROPERTIES
+            FIXTURES_SETUP ${_workload}_test_db SKIP_RETURN_CODE 77)
     endforeach()
 endif()

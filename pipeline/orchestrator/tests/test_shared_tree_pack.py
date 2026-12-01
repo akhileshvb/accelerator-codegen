@@ -63,27 +63,27 @@ def test_write_ownership_blocks_cross_query_and_shared_during_opt(tmp_path: Path
         p.write_text("x\n", encoding="utf-8")
 
     ok, _ = write_allowed(
-        tmp_path, owned, query=7, stage="optimization", write_paths=[]
+        tmp_path, owned, query=7, benchmark="tpch", stage="optimization", write_paths=[]
     )
     assert ok
     ok, reason = write_allowed(
-        tmp_path, foreign, query=7, stage="optimization", write_paths=["accelerators/tpch/q*/**"]
+        tmp_path, foreign, query=7, benchmark="tpch", stage="optimization", write_paths=["accelerators/tpch/q*/**"]
     )
     assert not ok and "cross-query" in reason
     ok, reason = write_allowed(
-        tmp_path, shared, query=7, stage="optimization", write_paths=[]
+        tmp_path, shared, query=7, benchmark="tpch", stage="optimization", write_paths=[]
     )
     assert not ok and "shared registration" in reason
     ok, _ = write_allowed(
         tmp_path,
         shared,
-        query=7,
+        query=7, benchmark="tpch",
         stage="implementation",
         write_paths=["eval/tests/test_support/**"],
     )
     assert ok
     ok, reason = write_allowed(
-        tmp_path, shared, query=7, stage="implementation", write_paths=[]
+        tmp_path, shared, query=7, benchmark="tpch", stage="implementation", write_paths=[]
     )
     assert not ok
 

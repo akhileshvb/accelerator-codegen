@@ -109,8 +109,27 @@ def query_glob(bench: str, query: int | str) -> str:
     return f"{ACCELERATORS}/{bench}/q{query}/**"
 
 
+def workload_dir_rel(bench: str) -> str:
+    return f"{WORKLOADS}/{bench}"
+
+
+def workload_yaml(bench: str) -> str:
+    return f"{WORKLOADS}/{bench}/workload.yaml"
+
+
 def workload_query_sql(bench: str, query: int | str) -> str:
-    return f"{WORKLOADS}/{bench}/q{query}.sql"
+    """The query's template: `$1..$n` parameters, written by the team."""
+    return f"{WORKLOADS}/{bench}/queries/q{query}.sql"
+
+
+def reference_sql_rel(bench: str, query: int | str) -> str:
+    """The query at its reference binding, rendered from the template by the workload loader."""
+    return f"{ACCELERATORS}/{bench}/q{query}/reference.sql"
+
+
+def verus_inputs_rel(bench: str, query: int | str) -> str:
+    """The query's kernel inputs, written by the Verus analysis and kept so the kit regenerates."""
+    return f"{ACCELERATORS}/{bench}/q{query}/verus_kit/q.inputs"
 
 
 def workload_schema_sql(bench: str) -> str:
@@ -245,7 +264,7 @@ def is_optimization_stage(stage: str | None) -> bool:
     return (stage or "") in _OPTIMIZATION_STAGES
 
 
-def owned_path_globs(query: int, *, benchmark: str = "tpch", engine: str = "") -> list[str]:
+def owned_path_globs(query: int, *, benchmark: str = "", engine: str = "") -> list[str]:
     """What one query x engine run owns: the query directory (one glob) + its artifact tree."""
     q = int(query)
     artifacts = f"pipeline/artifacts/{benchmark}/q{q}" + (f"/{engine}" if engine else "")
@@ -303,7 +322,7 @@ def is_owned_path(
     path: Path | str,
     *,
     query: int,
-    benchmark: str = "tpch",
+    benchmark: str = "",
     engine: str = "",
 ) -> bool:
     rel = _rel(repo_root, path)
@@ -343,7 +362,7 @@ def layer_write_verdict(
     rel: str,
     *,
     query: int,
-    benchmark: str = "tpch",
+    benchmark: str = "",
     workload_kind: str = "",
     engine_name: str = "",
     stage: str = "",
@@ -404,7 +423,7 @@ def write_allowed(
     stage: str = "",
     write_paths: list[str] | None = None,
     pipeline_config: Any | None = None,
-    benchmark: str = "tpch",
+    benchmark: str = "",
 ) -> tuple[bool, str]:
     """Return (allowed, reason). Shared writes are denied in optimization stages."""
     rel = _rel(repo_root, path)
@@ -482,7 +501,7 @@ _FOREIGN_PATH_IN_CMD = re.compile(r"accelerators/[A-Za-z0-9_]+/q(\d+)(?:/|\b)", 
 
 
 # Explicit file mutation (interpreters that merely read a protected file, e.g.
-# sql2verus --query workloads/<bench>/q<N>.sql, stay allowed).
+# sql2verus --query workloads/<bench>/queries/q<N>.sql, stay allowed).
 _SHELL_MUTATE = re.compile(
     r"(?:^|[\s;|&])(?:tee\b|sed\s+(?:-[a-zA-Z]*i|--in-place)|perl\s+-[a-zA-Z]*i|cp\s|mv\s|rm\s|"
     r"truncate\b|dd\s|touch\s|install\s|ln\s|chmod\s|apply_patch\b|git\s+(?:checkout|restore|apply|rm|mv)\b)"
@@ -696,7 +715,7 @@ class StageWriteCheck:
     other queries' directories."""
 
     def __init__(self, repo_root: Path, *, query: int, stage: str, pipeline_config: Any | None = None,
-                 benchmark: str = "tpch") -> None:
+                 benchmark: str = "") -> None:
         self.repo_root = Path(repo_root)
         self.query, self.stage, self.cfg, self.benchmark = int(query), stage, pipeline_config, benchmark
         self.started_at = time.time()

@@ -618,12 +618,14 @@ class CodexExecBackend:
     def _progress_clock(self, since: float) -> ProgressClock | None:
         """The turn's progress clock, when the stage is watched (a stage with no art dir or a Verus step is not)."""
         nudge, redirect = self._pipeline_config.session.no_progress.for_stage(self._stage)
-        if self._art_dir is None or self._stage.startswith("verus_") or not (nudge or redirect):
+        milestone = (self._pipeline_config.session.no_progress.milestone_for(self._stage)
+                     if getattr(self._pipeline_config, "workload_kind", "") == "aux_state" else None)
+        if self._art_dir is None or self._stage.startswith("verus_") or not (nudge or redirect or milestone):
             return None
         return ProgressClock(
             self._art_dir, self._pipeline_config.repo_root, query=self._query, stage=self._stage,
             pipeline_config=self._pipeline_config, nudge_sec=nudge, redirect_sec=redirect, started_wall=since,
-            sample_sec=max(0.05, min(15.0, (nudge or redirect) / 4)))
+            sample_sec=max(0.05, min(15.0, (nudge or redirect) / 4)), milestone=milestone)
 
     def _exit_gate_passed(self, since: float) -> bool:
         """The stage's exit gate (config session.exit_gate) passed during this turn: its acceptance is met, so the
@@ -692,6 +694,8 @@ _BUSY_BEAT_SEC = 45.0  # a heartbeat this fresh means an MCP tool call is runnin
 NUDGE = ("No progress for {minutes} min. In one short paragraph in the experiment log: what you're trying, "
          "what blocks you, the next concrete step. If the block is outside what you own (the pipeline, a "
          "gate, the harness, the backend), call report_blocker now instead of investigating it.")
+MILESTONE_NOTE = ("{minutes} min in and {gate} has not passed. Reduce to the simplest correct form of the selected design "
+                  "(read path and maintenance only), get {gate} passing on it now, and add anything else after.")
 GUARDED_READS_NOTE = ("{count} shell reads of pipeline internals (orchestrator, gates, clean_tree, scripts) this "
                       "turn. A failure you cannot fix from your files is not yours to work around: call "
                       "report_blocker with the evidence.")
@@ -974,6 +978,8 @@ def footer(art: Path) -> str:
     idle = time.time() - float(progress.get("last_progress") or time.time())
     if nudge and idle >= nudge:
         lines.append(NUDGE.format(minutes=int(idle // 60)))
+    if progress.get("milestone_late"):
+        lines.append(MILESTONE_NOTE.format(gate=progress["milestone_late"], minutes=progress.get("milestone_minutes", 0)))
     reads = int(progress.get("guarded_reads") or 0)
     if reads > GUARDED_READ_LIMIT:
         lines.append(GUARDED_READS_NOTE.format(count=reads))
@@ -1014,7 +1020,9 @@ class ProgressClock:
     """Samples what counts as progress during one agent turn; `poll()` says "", "nudge" or "redirect"."""
 
     def __init__(self, art: Path, repo_root: Path, *, query: int, stage: str, pipeline_config: Any,
-                 nudge_sec: float, redirect_sec: float, started_wall: float, sample_sec: float = 15.0) -> None:
+                 nudge_sec: float, redirect_sec: float, started_wall: float, sample_sec: float = 15.0,
+                 milestone: tuple[str, float, float] | None = None) -> None:
+        self.milestone, self.started_wall, self._late = milestone, started_wall, ""
         self.art, self.repo_root = Path(art), Path(repo_root)
         self.query, self.stage, self.cfg = int(query), stage, pipeline_config
         self.nudge_sec, self.redirect_sec, self.sample_sec = nudge_sec, redirect_sec, sample_sec
@@ -1039,15 +1047,36 @@ class ProgressClock:
                 self._reads.update(rollout)
             self._publish()
         idle = now - self.last_progress
-        if self.redirect_sec and idle >= self.redirect_sec:
+        late = self._milestone_lateness()
+        if self.redirect_sec and idle >= self.redirect_sec or late == "redirect":
             return "redirect"
-        return "nudge" if self.nudge_sec and idle >= self.nudge_sec else ""
+        return "nudge" if self.nudge_sec and idle >= self.nudge_sec or late == "nudge" else ""
+
+    def _milestone_lateness(self) -> str:
+        """"", "nudge" or "redirect": the stage's first-working-version gate has not passed since the turn began."""
+        if self.milestone is None:
+            return ""
+        gate, nudge, redirect = self.milestone
+        try:
+            path = self.art / "gates" / f"{gate}.json"
+            if path.stat().st_mtime >= self.started_wall and json.loads(path.read_text(encoding="utf-8")).get("status") == "pass":
+                self.milestone = None  # met
+                return ""
+        except (OSError, ValueError):
+            pass
+        elapsed = time.time() - self.started_wall
+        self._late = gate if redirect and elapsed >= redirect or nudge and elapsed >= nudge else ""
+        return "redirect" if redirect and elapsed >= redirect else "nudge" if nudge and elapsed >= nudge else ""
 
     def idle_sec(self) -> float:
         return time.monotonic() - self.last_progress
 
     def redirect_report(self) -> str:
         """The evidence of a directed resume: the last failure and what changed under the agent's files."""
+        if self._late:
+            return (f"No passing {self._late} {(time.time() - self.started_wall) / 60:.0f} min into the turn. "
+                    "Stop adding: reduce to the simplest correct form of the selected design (its read path and its "
+                    f"maintenance, nothing else), get {self._late} passing on it, and only then add structure.")
         failure = self.art / "last_failure.md"
         parts = []
         if failure.is_file():
@@ -1063,7 +1092,8 @@ class ProgressClock:
 
     def _publish(self) -> None:
         write_json(self.art / PROGRESS_FILE, {"last_progress": time.time() - self.idle_sec(),
-                                          "guarded_reads": self._reads.count})
+                                          "guarded_reads": self._reads.count, "milestone_late": self._late,
+                                          "milestone_minutes": round((time.time() - self.started_wall) / 60)})
 
     def _owned_state(self) -> dict[str, str]:
         """{path: content signature} of the changed files this stage may write."""

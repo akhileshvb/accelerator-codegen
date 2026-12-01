@@ -374,8 +374,7 @@ def _pctx(tmp: Path, query: int = 21, sql: str = "SELECT 1 WHERE x = $1", benchm
     ctx.query = query
     ctx.benchmark = benchmark
     ctx.repo_root = str(REPO)
-    pack = yaml.safe_load((REPO / "pipeline" / "config" / "benchmark_packs" / f"{benchmark}.yaml").read_text())
-    ctx.settings = {"params": {"generator": pack["params_generator"]}}
+    ctx.settings = {"params": {}}
     q = tmp / "q.sql"
     q.write_text(sql)
     ctx.query_sql = str(q)
@@ -430,8 +429,8 @@ def test_check_query_rejects_literal_like(tmp_path):
     assert context.check_query(_pctx(tmp_path / "c", query=21)) == ""
 
 
-def test_any_benchmark_draws_from_its_packs_generator(tmp_path):
-    sql = (REPO / "workloads" / "sec_edgar" / "q4.sql").read_text()
+def test_any_benchmark_draws_from_its_declared_domains(tmp_path):
+    sql = (REPO / "workloads" / "sec_edgar" / "queries" / "q4.sql").read_text()
     ctx = _pctx(tmp_path / "a", query=4, sql=sql, benchmark="sec_edgar")
     assert context.check_query(ctx) == ""
     for t in context.new_draw(ctx, "bench").sets:
@@ -494,8 +493,7 @@ def test_sql2verus_gets_the_engine_division_and_nullable_parameters(tmp_path, mo
     actions._sql2verus(ctx, tmp_path / "o", inputs=None)
     assert "--div-zero" not in seen[-1] and "--nullable-params" not in seen[-1]  # engine profile, non-NULL parameters
     ctx.settings.update(div_zero="error")
-    ctx.query_sql = str(tmp_path / "q21.sql")
-    (tmp_path / "q21.nullable-params").write_text("1,3\n")
+    ctx.settings.update(nullable_params=[1, 3])
     actions._sql2verus(ctx, tmp_path / "o", inputs=None)
     cmd = seen[-1]
     assert cmd[cmd.index("--div-zero") + 1] == "error" and cmd[cmd.index("--nullable-params") + 1] == "1,3"

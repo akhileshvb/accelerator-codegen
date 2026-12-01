@@ -1,0 +1,31 @@
+# Kestrel: a small synthetic retail workload that exercises what TPC-H and SEC-EDGAR do not: text join keys that are
+# not named *key / *id, a table no other table links to, decimals, dates and NULLs. The worked example of
+# "Bring your own workload" in the README; scripts/make_kestrel_dataset.py writes its data.
+display_name: Kestrel
+engines: [duckdb]
+
+datasets:
+  iteration: ACCEL_KESTREL_DB
+
+data:
+  format: tbl                    # ACCEL_DATASET_DIR holds <table>.tbl for each table of schema.sql
+  generator: python3 scripts/make_kestrel_dataset.py {dir} --scale {scale}   # makes the files when absent
+
+production:
+  scale: 100
+  fixed: [shop, item]
+  writes: >-
+    Sales arrive in batches of receipts (rows appended to sale); shop and item change rarely; audit_log
+    only grows and no query reads it.
+
+aux_bench_sweep: {suites: sale_append}   # the write suite of the aux bench
+
+domains:
+  regions: [north, south, east, west, central]
+
+queries:
+  1:
+    parameters:
+      - {name: sold_from, type: DATE, month_in: [2023-01-01, 2024-09-01]}
+      - {name: sold_to, type: DATE, derived: "sold_from + 3 month"}
+      - {name: region, type: VARCHAR, choice: regions}

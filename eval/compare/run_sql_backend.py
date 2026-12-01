@@ -61,7 +61,7 @@ from decimal import Decimal
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import run_compare  # noqa: E402  (parameter draws: gen_tpch_params.py)
+import run_compare  # noqa: E402  (parameter draws: eval/harness/gen_params.py)
 
 TABLES = ["region", "nation", "customer", "supplier", "part", "partsupp", "orders", "lineitem"]
 MYSQL_TRIGGER_SQL = os.path.join(ROOT, "scripts", "mysql_accel_mutation_triggers.sql")
@@ -75,8 +75,8 @@ def kit_sql(q):
     """The parameterized ($n) TPC-H text of query q: the one the Verus kits and the DuckDB harness
     use as their baseline (accelerators/tpch/q<N>/verus_kit/*/glue.cpp, kQuerySql)."""
     kits = glob.glob(os.path.join(ROOT, "accelerators", "tpch", f"q{q}", "verus_kit", "*", "glue.cpp"))
-    if not kits:  # (fallback: the same $n text lives in workloads/tpch/qN.sql)
-        t = open(os.path.join(ROOT, "workloads", "tpch", f"q{q}.sql")).read()
+    if not kits:  # (fallback: the same $n text lives in workloads/tpch/queries/qN.sql)
+        t = open(os.path.join(ROOT, "workloads", "tpch", "queries", f"q{q}.sql")).read()
         return "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("--")).strip().rstrip(";")
     f = kits[0]
     t = open(f).read()
@@ -761,8 +761,8 @@ def case_list(a, spec, system):
     out = []
     for q in a.queries:
         for s in spec[str(q)]["sets"]:
-            ssql = mv_defs().mv_sql(q, s["verus"]) if system == "mv" else accel_sql(q, s["cpp"], a.backend)
-            out.append((q, ssql, base_sql(q, s["verus"], a.backend)))
+            ssql = mv_defs().mv_sql(q, s["args"]) if system == "mv" else accel_sql(q, s["args"], a.backend)
+            out.append((q, ssql, base_sql(q, s["args"], a.backend)))
     return out
 
 
@@ -787,7 +787,7 @@ def cmd_read(a):
         for q in a.queries:
             results = []
             for i, s in enumerate(spec[str(q)]["sets"]):
-                asql, bsql = accel_sql(q, s["cpp"], a.backend), base_sql(q, s["verus"], a.backend)
+                asql, bsql = accel_sql(q, s["args"], a.backend), base_sql(q, s["args"], a.backend)
                 brows, _, bst = timed(db, bsql)  # warm, and the reference answer
                 arows, first_us, ast = timed(db, asql)  # the accelerator's first call: builds its state
                 row = {"params": s["params"], "base_status": bst, "accel_status": ast, "accel_first_us": first_us}

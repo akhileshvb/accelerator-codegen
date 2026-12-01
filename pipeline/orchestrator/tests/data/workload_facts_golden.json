@@ -740,7 +740,7 @@
     "type": "DECIMAL"
    },
    {
-    "name": "sum(l_quantity)",
+    "name": "sum_qty",
     "type": "DECIMAL"
    }
   ]

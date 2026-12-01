@@ -2,8 +2,8 @@
 """The clean-tree manifest (manifest.yaml): classify repo paths, prune a tree to its KEEP set.
 
     manifest.py classify <repo> [--rev REV]   print KEEP/GENERATED/DROP per tracked file
-    manifest.py prune <tree>                  delete GENERATED and DROP files from an exported tree,
-                                              then overlay the skeleton
+    manifest.py prune <tree> [--library]      delete GENERATED and DROP files from an exported tree, then overlay
+                                              the skeleton (--library keeps the manifest's library files)
 """
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 class Manifest:
     def __init__(self, data: dict):
         self.skeleton: str = data["skeleton"]
+        self._library = [_glob_regex(p) for p in data.get("library") or []]
         self._rules = {
             cls: [_glob_regex(p) for p in data.get(cls.lower()) or []] for cls in (DROP, GENERATED, KEEP)
         }
@@ -49,6 +50,10 @@ class Manifest:
     @classmethod
     def load(cls, path: Path = HERE / "manifest.yaml") -> "Manifest":
         return cls(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+    def is_library(self, path: str) -> bool:
+        """Generated library code (the primitives) that a tree may ship instead of growing it from the skeleton."""
+        return any(r.match(path) for r in self._library)
 
     def classify(self, path: str) -> str | None:
         """KEEP, GENERATED or DROP (strongest match wins), None when no glob matches."""
@@ -61,12 +66,13 @@ def tracked_files(repo: Path, rev: str | None = None) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
-def prune(tree: Path, manifest: Manifest) -> list[str]:
-    """Remove every non-KEEP file under `tree`, then overlay the skeleton; returns the removed paths."""
+def prune(tree: Path, manifest: Manifest, *, with_library: bool = False) -> list[str]:
+    """Remove every non-KEEP file under `tree`, then overlay the skeleton; returns the removed paths.
+    with_library: the manifest's `library` files stay, and the skeleton does not replace them."""
     removed = []
     for path in sorted(p for p in tree.rglob("*") if (p.is_file() or p.is_symlink()) and ".git" not in p.parts):
         rel = path.relative_to(tree).as_posix()
-        if manifest.classify(rel) != KEEP:
+        if manifest.classify(rel) != KEEP and not (with_library and manifest.is_library(rel)):
             path.unlink()
             removed.append(rel)
     for directory in sorted((p for p in tree.rglob("*") if p.is_dir()), reverse=True):
@@ -74,7 +80,9 @@ def prune(tree: Path, manifest: Manifest) -> list[str]:
             directory.rmdir()
     skeleton = tree / manifest.skeleton
     if skeleton.is_dir():
-        shutil.copytree(skeleton, tree, dirs_exist_ok=True)
+        shutil.copytree(skeleton, tree, dirs_exist_ok=True,
+                        ignore=lambda d, names: [n for n in names if with_library and (Path(d) / n).is_file()
+                                                 and (tree / (Path(d) / n).relative_to(skeleton)).exists()])
         shutil.rmtree(skeleton)
     return removed
 
@@ -86,9 +94,9 @@ def main(argv: list[str]) -> int:
         for rel in tracked_files(repo, rev):
             print(f"{manifest.classify(rel) or 'UNCLASSIFIED':12s}{rel}")
         return 0
-    if len(argv) == 3 and argv[1] == "prune":
+    if len(argv) in (3, 4) and argv[1] == "prune":
         tree = Path(argv[2])
-        removed = prune(tree, Manifest.load(tree / "pipeline/clean_tree/manifest.yaml"))
+        removed = prune(tree, Manifest.load(tree / "pipeline/clean_tree/manifest.yaml"), with_library=argv[3:] == ["--library"])
         print(f"pruned {len(removed)} files")
         return 0
     print(__doc__, file=sys.stderr)

@@ -74,7 +74,7 @@ def main():
 
     answered = None  # the first set with an answer: the write target's cell
     for k, drawn in enumerate(sets):
-        lits = drawn["cpp"]
+        lits = drawn["args"]
         plain_sql = "EXECUTE q4_plain(%s)" % lits
         accel_sql = "SELECT * FROM accel_sec_edgar_q4_aux(%s)" % lits
         plain = []
@@ -102,8 +102,8 @@ def main():
             answered = drawn
     assert answered is not None, "none of the drawn parameter sets has an answer"
     cell = answered["params"]
-    ACCEL = "SELECT * FROM accel_sec_edgar_q4_aux(%s)" % answered["cpp"]
-    cur.execute("EXECUTE q4_plain(%s)" % answered["cpp"])
+    ACCEL = "SELECT * FROM accel_sec_edgar_q4_aux(%s)" % answered["args"]
+    cur.execute("EXECUTE q4_plain(%s)" % answered["args"])
     ref_rows = cur.fetchall()
 
     # ---- write overhead

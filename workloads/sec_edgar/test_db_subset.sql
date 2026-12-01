@@ -1,9 +1,8 @@
 -- Small SEC-EDGAR subset for fast shared-interface tests (sec_edgar_test.duckdb).
 --
 -- Run in a fresh DuckDB database with the source (SF3) database attached
--- read-only as `src`. Built by scripts/create_sec_edgar_test_db.py and, for
--- ctest, by make_sec_edgar_test_db (eval/tests/make_sec_edgar_test_db.cpp)
--- into the build dir.
+-- read-only as `src`. Built by scripts/make_test_db.py (also ctest's sec_edgar_test_db fixture), which puts
+-- the rows into tables made from schema.sql.
 --
 -- selected_adsh holds filings that give each shared query's catalog probe a
 -- row (80 filings per seed); the tables keep every row of those filings.

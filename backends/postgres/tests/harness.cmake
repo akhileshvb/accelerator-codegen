@@ -23,7 +23,7 @@ function(_postgres_harness NAME)
     target_compile_definitions(${NAME} PRIVATE ACCEL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 endfunction()
 
-file(GLOB _postgres_workload_queries CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/q*.sql")
+file(GLOB _postgres_workload_queries CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/workloads/*/workload.yaml")
 set(_postgres_benchmarks "")
 foreach(_query_file IN LISTS _postgres_workload_queries)
     get_filename_component(_workload_dir "${_query_file}" DIRECTORY)

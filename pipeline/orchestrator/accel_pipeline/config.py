@@ -4,8 +4,10 @@ Settings: every tunable is a field with its default; config/default.yaml and mod
 differs, a workload refines them (apply_workload_overrides), and the model a stage runs is resolved from
 the model config.
 
-Workload: a yaml under config/workloads/, refined by its benchmark pack and the aux-state defaults, and
-pinned to one engine. From it come the engine's profile (facts and hazards of the engine, validated against
+Workload: `<bench>_q<N>[_aux]` is query N of workloads/<bench>/workload.yaml (the facts a team writes: parameters and
+their domains, production profile, datasets), under the benchmark-independent policy of config/workload_defaults.yaml
+and the aux-state defaults; a named yaml under config/workloads/ (engine runs, smoke workloads) stands for the rest.
+It is pinned to one engine. From it come the engine's profile (facts and hazards of the engine, validated against
 ``schemas/engine_profile.schema.json``; a leaf is a value or ``{na: reason}``), the names the naming
 convention derives from a query's benchmark and number (engine-specific symbols are patterns in the profile,
 expanded here), the run's artifact paths, the paths and targets of the query's sources, and the facts that
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import datetime as dt
 import json
 import os
 import re
@@ -40,8 +43,14 @@ from accel_pipeline.layout import (
     DEFAULT_SHARED_PATH_GLOBS,
     query_dir,
     query_glob,
+    reference_sql_rel,
+    workload_dir_rel,
+    workload_query_sql,
     workload_schema_sql,
+    workload_yaml,
+    WORKLOADS as WORKLOADS_DIR,
 )
+from accel_pipeline.params import Sampler, reference_sql, validate as validate_parameters
 
 
 DEFAULT_BUILD_DIR = "build-release"
@@ -146,6 +155,13 @@ class NoProgressConfig:
     nudge_sec: float = 480
     redirect_sec: float = 1200
     stages: dict[str, dict[str, float]] = field(default_factory=dict)
+    # stage -> {gate, nudge_sec, redirect_sec}: the gate must pass during the turn by then (the stage's first working
+    # version); past nudge_sec the footer asks for it, past redirect_sec the turn is ended with a directed resume
+    milestones: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def milestone_for(self, stage: str) -> tuple[str, float, float] | None:
+        spec = dict(self.milestones).get(stage)
+        return (str(spec["gate"]), float(spec.get("nudge_sec", 0)), float(spec.get("redirect_sec", 0))) if spec else None
 
     def for_stage(self, stage: str) -> tuple[float, float]:
         """(nudge, redirect) seconds of one stage."""
@@ -224,7 +240,6 @@ class PipelineConfig:
     build_dir: Path
     datasets: dict[str, Path] = field(default_factory=dict)
     # Benchmarks whose bench/calibrate harness is one query-parameterised target per engine.
-    shared_bench_harness: tuple[str, ...] = ()
     # The optimization stage: `optimization:` of default.yaml, refined by a workload's block.
     optimization_max_iterations: int = 1
     optimization_no_improvement_stop: int = 2
@@ -385,7 +400,7 @@ def optimization_settings(block: dict[str, Any], where: str) -> dict[str, Any]:
 
 
 _YAML_SETTINGS = (
-    "sandbox", "sandbox_extra_ro", "sandbox_extra_rw", "write_policy", "shared_bench_harness", "stage_max_turns",
+    "sandbox", "sandbox_extra_ro", "sandbox_extra_rw", "write_policy", "stage_max_turns",
     "write_paths", "allowed_commands", "repair", "advisor", "session", "data_tools", "measurement", "quick_tier", "concurrency",
 )
 
@@ -400,8 +415,7 @@ def load_pipeline_config(config_path: Path | None = None, repo_root: Path | None
     pipe = pipeline_root(root)
     data = load_yaml(config_path or pipe / "config" / "default.yaml")
     fields = {f.name: f for f in dataclasses.fields(PipelineConfig)}
-    # A dataset is available to the run when the environment variable that default.yaml names for it is set.
-    datasets = {key: Path(os.environ[var]) for key, var in (data.get("datasets") or {}).items() if os.environ.get(var)}
+    datasets = available_datasets(root)
 
     cfg = PipelineConfig(
         repo_root=root,
@@ -424,6 +438,17 @@ def load_pipeline_config(config_path: Path | None = None, repo_root: Path | None
     if os.environ.get("ACCEL_PIPELINE_CODEX_HOME"):
         cfg = replace(cfg, codex_home=_under(root, os.environ["ACCEL_PIPELINE_CODEX_HOME"]))
     return cfg
+
+
+def available_datasets(root: Path) -> dict[str, Path]:
+    """{<bench>_<role>: database path} of every workload's databases whose environment variable is set."""
+    out: dict[str, Path] = {}
+    for spec in sorted((root / WORKLOADS_DIR).glob("*/workload.yaml")):
+        bench = spec.parent.name
+        for role, var in dataset_envs(bench, (load_yaml(spec).get("datasets") or {})).items():
+            if os.environ.get(var):
+                out[f"{bench}_{role}"] = Path(os.environ[var])
+    return out
 
 
 def load_model_config(path: Path | None = None, repo_root: Path | None = None) -> ModelConfig:
@@ -787,34 +812,96 @@ def read_workload_file(path: str | Path, what: str) -> str:
         raise WorkloadError(f"the workload's {what} cannot be read: {path} ({exc.strerror})") from exc
 
 
-def load_benchmark_pack(name: str, repo_root: Path | None = None) -> dict[str, Any]:
-    path = pipeline_root(repo_root or find_repo_root()) / "config" / "benchmark_packs" / f"{name}.yaml"
+def workload_dir(root: Path, bench: str) -> Path:
+    return root / workload_dir_rel(bench)
+
+
+# What workload.yaml may hold (workloads/<bench>/workload.yaml); anything else is a typo and an error.
+WORKLOAD_KEYS = frozenset({
+    "display_name", "engines", "datasets", "data", "production", "variables", "domains", "fairness", "aux_bench_sweep",
+    "shared_bench_harness", "default_binding", "snapshot_paths", "schema_reference", "test_template", "benchmark_template",
+    "queries",
+})
+# The keys of workload.yaml that are the workload's own facts (the rest shape its queries or its data).
+_FACT_KEYS = ("display_name", "production", "fairness", "aux_bench_sweep", "shared_bench_harness", "default_binding",
+              "snapshot_paths", "domains", "variables")
+_QUERY_WORKLOAD = re.compile(r"(?P<bench>[A-Za-z0-9_]+)_q(?P<query>\d+)(?P<aux>_aux)?")
+
+
+def _iso_dates(value: Any) -> Any:
+    """YAML reads an unquoted 1993-01-01 as a date; a workload carries dates as ISO text (it is written to JSON)."""
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_iso_dates(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _iso_dates(v) for k, v in value.items()}
+    return value
+
+
+def load_workload_spec(root: Path, bench: str) -> dict[str, Any]:
+    """workloads/<bench>/workload.yaml, checked: the facts a team writes to bring a benchmark."""
+    path = root / workload_yaml(bench)
     if not path.is_file():
-        raise WorkloadError(f"benchmark pack not found: {path}")
-    return load_yaml(path)
+        raise WorkloadError(f"no workload definition: {path}")
+    spec = _iso_dates(load_yaml(path))
+    if unknown := sorted(set(spec) - WORKLOAD_KEYS):
+        raise WorkloadError(f"{path}: unknown keys {unknown} (known: {sorted(WORKLOAD_KEYS)})")
+    for q, entry in (spec.get("queries") or {}).items():
+        if problems := validate_parameters(entry.get("parameters") or [], spec.get("domains")):
+            raise WorkloadError(f"{path}: query {q}: " + "; ".join(problems))
+    return spec
 
 
-_TPCH_WORKLOAD = re.compile(r"tpch_q(\d+)(_aux)?")
+def _benchmark_workload(root: Path, name: str) -> dict[str, Any] | None:
+    """`<bench>_q<N>[_aux]` built from workloads/<bench>/workload.yaml; None when no such query is declared there."""
+    match = _QUERY_WORKLOAD.fullmatch(name)
+    if not match or not (root / workload_yaml(match["bench"])).is_file():
+        return None
+    bench, q, aux = match["bench"], int(match["query"]), bool(match["aux"])
+    spec = load_workload_spec(root, bench)
+    entry = (spec.get("queries") or {}).get(q)
+    if entry is None:
+        return None
+    engines = spec.get("engines") or []
+    data: dict[str, Any] = {
+        "benchmark_name": bench,
+        "query_number": q,
+        "engines": engines.get("aux" if aux else "base", []) if isinstance(engines, dict) else engines,
+        "parameters": copy.deepcopy(entry.get("parameters") or []),
+        "reference_sql_path": reference_sql_rel(bench, q),
+        **{k: copy.deepcopy(spec[k]) for k in _FACT_KEYS if k in spec},
+        **{k: spec[k] for k in ("schema_reference", "test_template", "benchmark_template") if k in spec},
+    }
+    data["dataset_envs"] = dataset_envs(bench, spec.get("datasets"))
+    if aux:
+        data["workload_kind"] = "aux_state"
+        overrides = copy.deepcopy(entry.get("aux") or {})
+        if "aux_bench_sweep" in overrides:
+            overrides["aux_bench_sweep"] = {**(data.get("aux_bench_sweep") or {}), **overrides["aux_bench_sweep"]}
+        data.update(overrides)
+    return data
+
+
+def dataset_envs(bench: str, declared: dict[str, str] | None) -> dict[str, str]:
+    """role -> the environment variable holding that database's path (iteration, test, and the optional scale one)."""
+    upper = bench.upper()
+    return {"iteration": f"ACCEL_{upper}_DB", "test": f"ACCEL_{upper}_TEST_DB", **(declared or {})}
 
 
 def _read_workload(root: Path, name: str) -> dict[str, Any] | None:
-    """workloads/<name>.yaml, or a TPC-H query workload built from its template and tpch_queries.yaml; None when neither exists."""
-    workloads = pipeline_root(root) / "config" / "workloads"
-    if (workloads / f"{name}.yaml").is_file():
-        return load_yaml(workloads / f"{name}.yaml")
-    tpch = _TPCH_WORKLOAD.fullmatch(name)
-    queries = load_yaml(workloads / "tpch_queries.yaml") if (workloads / "tpch_queries.yaml").is_file() else {}
-    if not tpch or int(tpch[1]) not in queries:
-        return None
-    q, aux = int(tpch[1]), bool(tpch[2])
-    entry = queries[q]
-    return {
-        **load_yaml(workloads / ("tpch_q_aux.template.yaml" if aux else "tpch_q.template.yaml")),
-        "query_number": q,
-        "reference_sql_path": f"workloads/tpch/instances/seed_1/{q:02d}.sql",
-        "parameters": [{"name": n, "type": t} for n, t in entry["parameters"].items()],
-        **((entry.get("aux") or {}) if aux else {}),
-    }
+    """A named workload file (config/workloads/<name>.yaml, which may `extends:` another workload), else the
+    benchmark's query workload `<bench>_q<N>[_aux]` of its workload.yaml; None when neither exists."""
+    path = pipeline_root(root) / "config" / "workloads" / f"{name}.yaml"
+    if not path.is_file():
+        return _benchmark_workload(root, name)
+    data = load_yaml(path)
+    if base := data.pop("extends", None):
+        parent = _read_workload(root, str(base))
+        if parent is None:
+            raise WorkloadError(f"{path}: extends {base!r}, which is no workload")
+        data = {**parent, **data}
+    return data
 
 
 def _read_workload_yaml(name: str, repo_root: Path | None) -> tuple[dict[str, Any], Path]:
@@ -839,13 +926,12 @@ def load_workload(name: str, repo_root: Path | None = None, *, engine: str = "")
         return _normalize_engine_backend_workload(data, root)
 
     engine = select_engine(data, engine, name)
-    pack = load_benchmark_pack(benchmark_of(data), root)
-    data = _merge_benchmark_pack(data, pack, root, load_pipeline_config(repo_root=root).datasets)
-
+    data = _merge_workload_defaults(data, root)
     if data.get("workload_kind") == "aux_state":
         _merge_aux_defaults(data, root)
     _expand_fairness_search_paths(data, engine)
     _derive_query_names(data, engine, root)
+    _materialize_reference_sql(data, root)
     return _pin_engine(data, engine, root)
 
 
@@ -854,21 +940,57 @@ def load_run_workload(pipeline_config: PipelineConfig, name: str) -> dict[str, A
     return load_workload(name, pipeline_config.repo_root, engine=pipeline_config.engine_name)
 
 
-def _merge_benchmark_pack(workload: dict[str, Any], pack: dict[str, Any], repo_root: Path, datasets: dict[str, Path]) -> dict[str, Any]:
-    merged = {**pack, **workload}
-    benchmark = benchmark_of(merged)
+def _expand_bench(value: Any, bench: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{bench}", bench)
+    if isinstance(value, list):
+        return [_expand_bench(v, bench) for v in value]
+    if isinstance(value, dict):
+        return {k: _expand_bench(v, bench) for k, v in value.items()}
+    return value
+
+
+def _merge_workload_defaults(workload: dict[str, Any], repo_root: Path) -> dict[str, Any]:
+    """The benchmark-independent policy (config/workload_defaults.yaml, {bench} expanded) under the workload's facts, and the
+    paths and databases its workload.yaml names."""
+    benchmark = benchmark_of(workload)
+    policy = _expand_bench(config_yaml(repo_root, "workload_defaults"), benchmark)
+    scale_gates = policy.pop("scale_gates", {})
+    merged = {**policy, **workload, "fairness": {**policy.get("fairness", {}), **(workload.get("fairness") or {})}}
     merged.setdefault("artifact_namespace", benchmark)
     merged.setdefault("display_name", benchmark)
-    for key, target in (("dataset_key", "dataset_db"), ("scale_dataset_key", "scale_db")):
-        if merged.get(key) in datasets:
-            merged.setdefault(target, str(datasets[merged[key]]))
-    for key in ("reference_sql_path", "schema_reference_path", "test_template_path", "benchmark_template_path"):
+    envs = merged["dataset_envs"]
+    for role, key in (("iteration", "dataset_db"), ("scale", "scale_db"), ("test", "test_db")):
+        if os.environ.get(envs.get(role, "")):
+            merged[key] = os.environ[envs[role]]
+    merged["db_env_var"] = envs["iteration"]
+    if "scale" in envs:
+        for gates, extra in scale_gates.items():
+            merged[gates] = [*merged.get(gates, []), *extra]
+    for key in ("reference_sql_path",):
+        merged[key] = str(_under(repo_root, merged[key]).resolve())
+    for key in ("schema_reference", "test_template", "benchmark_template"):
         if merged.get(key):
-            merged[key] = str(_under(repo_root, merged[key]).resolve())
+            merged[f"{key}_path"] = str((workload_dir(repo_root, benchmark) / merged.pop(key)).resolve())
     return merged
 
 
-# What aux_state.yaml sets on every aux workload, over the benchmark pack's values.
+def _materialize_reference_sql(workload: dict[str, Any], repo_root: Path) -> None:
+    """The query at its reference binding (the parameters' declared defaults, the rest drawn once), written beside the
+    query's accelerators; it is what the analysis reads and what the registration falls back to."""
+    benchmark, q = benchmark_of(workload), workload.get("query_number")
+    template = repo_root / workload_query_sql(benchmark, q)
+    if not template.is_file():
+        return
+    sampler = Sampler(workload.get("parameters") or [], workload.get("domains"), workload.get("variables"))
+    sql = reference_sql(template.read_text(encoding="utf-8"), sampler)
+    path = Path(workload["reference_sql_path"])
+    if not path.is_file() or path.read_text(encoding="utf-8") != sql:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(sql, encoding="utf-8")
+
+
+# What aux_state.yaml sets on every aux workload, over the benchmark-independent defaults.
 _AUX_OVERRIDES = (
     "post_implementation_gates", "post_optimization_gates", "post_audit_gates", "prompt_subdir",
     "analysis_critique_max_rounds", "aux_bench_sweep_optimization", "aux_bench_sweep_quick",
@@ -877,15 +999,14 @@ _AUX_OVERRIDES = (
 
 def _merge_aux_defaults(workload: dict[str, Any], repo_root: Path) -> None:
     aux = load_aux_state_defaults(repo_root)
-    bench = config_yaml(repo_root, f"{benchmark_of(workload)}_aux_state")
 
     workload.update({key: copy.deepcopy(aux[key]) for key in _AUX_OVERRIDES if key in aux})
     if "fairness" in aux:
         workload["fairness"] = {**(workload.get("fairness") or {}), **copy.deepcopy(aux["fairness"])}
     for key in ("write_paths", "allowed_commands"):
-        workload[key] = [*(aux.get(key) or []), *(bench.get(key) or []), *(workload.get(key) or [])]
+        workload[key] = [*(aux.get(key) or []), *(workload.get(key) or [])]
     workload["stage_max_turns"] = {**aux.get("stage_max_turns", {}), **(workload.get("stage_max_turns") or {})}
-    sweep = {**(bench.get("aux_bench_sweep") or aux.get("aux_bench_sweep") or {}), **(workload.get("aux_bench_sweep") or {})}
+    sweep = {**(aux.get("aux_bench_sweep") or {}), **(workload.get("aux_bench_sweep") or {})}
     if sweep:
         workload["aux_bench_sweep"] = sweep
 
@@ -1013,7 +1134,7 @@ def resolve_workload_paths(
     generated_base = f"{qdir}/{eng_seg}base/single-threaded"
     # The base kernels' bench: one query-parameterised target per engine for the benchmarks listed in
     # shared_bench_harness, else one per query. (Aux targets are always the host_bootstrap harness's.)
-    shared_harness = bool(engine) and kind != "engine_backend" and benchmark in pipeline_config.shared_bench_harness
+    shared_harness = bool(engine) and kind != "engine_backend" and bool(workload.get("shared_bench_harness"))
     bench_target = f"benchmark_{engine}_{benchmark}_q{q}" if shared_harness else benchmark_target(benchmark, q)
     test_target = unit_test_target(benchmark, q)
 

@@ -1,0 +1,7 @@
+# A tiny workload of NULL-able DOUBLE columns, the Verus kit's test of the numeric edge cases (scripts/test_null_double_kit.sh).
+display_name: NULL-and-DOUBLE
+engines: [duckdb]
+
+queries:
+  1:
+    parameters: []

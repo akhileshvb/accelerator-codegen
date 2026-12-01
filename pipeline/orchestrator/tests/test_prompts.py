@@ -469,3 +469,13 @@ def test_the_critics_notes_reach_the_implementation_prompt_only_when_there_are_s
     (tmp_path / prompts.CRITIC_NOTES_FILE).write_text("- S2: 8-byte count\n")
     section = prompts._critic_notes_section(analysis)
     assert "S2: 8-byte count" in section and "did not block" in section
+
+
+def test_the_implementation_prompt_asks_for_a_working_version_first_and_the_critic_for_buildable_fixes():
+    prompts_dir = Path(__file__).resolve().parents[2] / "prompts"
+    implementation = (prompts_dir / "aux_state" / "02_implementation.md").read_text()
+    assert "Working first" in implementation and "`quick_check` about 10 minutes" in implementation
+    assert "all of it" not in implementation
+    for pipeline in ("aux_state", "verus"):
+        checks = (prompts_dir / pipeline / "shared" / "critic_checks.md").read_text()
+        assert "A fix must be buildable" in checks and "Blocking or not" in checks.replace("###", "").replace("**", "")
