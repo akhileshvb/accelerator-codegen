@@ -138,15 +138,23 @@ def backend_internal(rel: str) -> tuple[str, str] | None:
     return (m.group(1), m.group(2)) if m and m.group(2) != "api" else None
 
 
+def _nested_checkouts(root: Path) -> list[Path]:
+    """Other checkouts inside the tree (a pack's worker worktrees, a nested clone): their sources are not this tree's."""
+    return [git.parent for git in root.rglob(".git") if git.parent != root]
+
+
 def scan_backend_boundary(root: Path) -> tuple[list[dict], int]:
     """Includes of a backend's non-api/ headers from outside that backend."""
     accel_tops = _accel_tops(root)
+    checkouts = _nested_checkouts(root)
     hits: list[dict] = []
     n = 0
     for path in sorted(root.rglob("*")):
         rel = str(path.relative_to(root))
         top = rel.split("/", 1)[0]
         if not path.is_file() or path.suffix not in SUFFIXES or top in SKIPPED_TOPS or top.startswith("build"):
+            continue
+        if any(path.is_relative_to(c) for c in checkouts):
             continue
         n += 1
         own = BACKEND_DIR.match(rel)
