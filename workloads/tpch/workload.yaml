@@ -1,0 +1,316 @@
+# TPC-H, the benchmark of the demo. Everything a team writes to bring a workload is in this directory (README: Bring your own workload).
+display_name: TPC-H
+engines: {aux: [duckdb, postgres, mysql], base: [duckdb, postgres]}
+shared_bench_harness: true      # base kernels: one query-parameterised bench target per engine
+
+# The environment variable that holds each database's path (a database is unavailable to a run when it is unset);
+# the defaults are ACCEL_<BENCH>_DB and ACCEL_<BENCH>_TEST_DB.
+datasets:
+  iteration: ACCEL_TPCH_DB
+  scale: ACCEL_TPCH_SF10_DB       # a larger database for the scale gate; none: the gate is not run
+  test: ACCEL_TPCH_TEST_DB
+
+# The data files (ACCEL_DATASET_DIR): <table>.tbl per table of schema.sql, '|'-separated with a trailing '|'.
+# scripts/bootstrap.sh <bench> <engine> loads them in schema order; `generator` makes them when absent.
+data:
+  format: tbl
+  generator: bash scripts/generate_tpch_tbl.sh {dir} {scale}   # makes the files when absent
+
+# The data the accelerator must serve in production, relative to the iteration dataset: tables grow `scale`-fold
+# except the `fixed` ones; `writes` is what the application writes.
+production:
+  scale: 3000
+  fixed: [nation, region]
+  writes: >-
+    Refresh functions: new orders arrive with their lineitems (RF1) and old orders are deleted with
+    their lineitems (RF2), each about 0.1% of orders per refresh, keys spread uniformly; part, supplier,
+    customer and partsupp change rarely.
+
+fairness:
+  cardinality_constants: ["150000", "600000", "800000"]   # table sizes a kernel must not hard-code
+
+aux_bench_sweep: {suites: lineitem_only}   # the write suite of the aux bench
+
+# Named lists the parameters draw from (domains.md of the README).
+variables: {sf: 1}              # the scale factor of the data; a sampler call may override it
+domains:
+  regions: [AFRICA, AMERICA, ASIA, EUROPE, MIDDLE EAST]
+  ship_modes: [REG AIR, AIR, RAIL, SHIP, TRUCK, MAIL, FOB]
+  comment_words_1: [special, pending, unusual, express]
+  comment_words_2: [packages, requests, accounts, deposits]
+  nations: [ALGERIA, ARGENTINA, BRAZIL, CANADA, EGYPT, ETHIOPIA, FRANCE, GERMANY, INDIA, INDONESIA, IRAN, IRAQ, JAPAN, JORDAN, KENYA, MOROCCO, MOZAMBIQUE, PERU, CHINA, ROMANIA, SAUDI ARABIA, VIETNAM, RUSSIA, UNITED KINGDOM, UNITED STATES]
+  nation_regions: {ALGERIA: AFRICA, ARGENTINA: AMERICA, BRAZIL: AMERICA, CANADA: AMERICA, EGYPT: MIDDLE EAST, ETHIOPIA: AFRICA, FRANCE: EUROPE, GERMANY: EUROPE, INDIA: ASIA, INDONESIA: ASIA, IRAN: MIDDLE EAST, IRAQ: MIDDLE EAST, JAPAN: ASIA, JORDAN: MIDDLE EAST, KENYA: AFRICA, MOROCCO: AFRICA, MOZAMBIQUE: AFRICA, PERU: AMERICA, CHINA: ASIA, ROMANIA: EUROPE, SAUDI ARABIA: MIDDLE EAST, VIETNAM: ASIA, RUSSIA: EUROPE, UNITED KINGDOM: EUROPE, UNITED STATES: AMERICA}
+  colors: [almond, antique, aquamarine, azure, beige, bisque, black, blanched, blue, blush, brown, burlywood,
+    burnished, chartreuse, chiffon, chocolate, coral, cornflower, cornsilk, cream, cyan, dark, deep, dim,
+    dodger, drab, firebrick, floral, forest, frosted, gainsboro, ghost, goldenrod, green, grey, honeydew, hot,
+    indian, ivory, khaki, lace, lavender, lawn, lemon, light, lime, linen, magenta, maroon, medium, metallic,
+    midnight, mint, misty, moccasin, navajo, navy, olive, orange, orchid, pale, papaya, peach, peru, pink,
+    plum, powder, puff, purple, red, rose, rosy, royal, saddle, salmon, sandy, seashell, sienna, sky, slate,
+    smoke, snow, spring, steel, tan, thistle, tomato, turquoise, violet, wheat, white, yellow]
+
+# Per query: its parameters ($1..$n of queries/q<N>.sql, in order) with their SQL type and declared domain;
+# `aux:` holds what only the aux-state workload takes (guidance for the optimization stage and per-query settings).
+queries:
+  1:
+    parameters:
+      - {name: day_offset, type: INTEGER, int: [60, 120]}
+  2:
+    parameters:
+      - {name: part_size, type: INTEGER, int: [1, 50]}
+      - {name: part_type_pattern, type: VARCHAR, format: "%{TIN|NICKEL|BRASS|STEEL|COPPER}"}
+      - {name: region_name, type: VARCHAR, choice: regions}
+    aux:
+      optimization_guidance: |
+        Q2 is **minimum-cost supplier selection** (top-100 by acctbal), not a pure aggregate:
+        - Filter parts by `p_size` + `p_type LIKE pattern`, suppliers by region.
+        - Per qualifying part: keep the supplier(s) with **MIN(ps_supplycost)** in-region.
+        - Output: supplier/part attrs ordered by `s_acctbal DESC, n_name, s_name, p_partkey` LIMIT 100.
+
+        Structural priorities:
+        1. Pre-filter / index parts by (size, type) and suppliers by region at build time.
+        2. Materialize per-part min supplycost (or candidate supplier set) — avoid repeating the
+           correlated MIN subquery on every read.
+        3. Keep maintenance local: partsupp cost edits and supplier/region/part filter changes
+           should Prefer ApplyDelta / partition rebuild over full RebuildAll.
+
+        Absolute speedups are query-dependent — be aggressive on both read-only and 10% write-mix;
+        call OPTIMIZATION_SATURATED only when stuck.
+  3:
+    parameters:
+      - {name: market_segment, type: VARCHAR, choice: [AUTOMOBILE, BUILDING, FURNITURE, MACHINERY, HOUSEHOLD]}
+      - {name: cutoff_date, type: DATE, date: [1995-03-01, 1995-03-31]}
+  4:
+    parameters:
+      - {name: start_date, type: DATE, month_in: [1993-01-01, 1997-10-01]}
+      - {name: end_date, type: DATE, derived: "start_date + 3 month"}
+    aux:
+      optimization_guidance: |
+        Q4 counts orders in a date window that have at least one late lineitem
+        (l_commitdate < l_receiptdate), grouped by o_orderpriority.
+        Prefer precomputing late-order keys / priority histograms; keep maintenance
+        local to orderdate and lineitem commit/receipt edits.
+  5:
+    parameters:
+      - {name: region_name, type: VARCHAR, choice: regions}
+      - {name: start_date, type: DATE, date: [1993-01-01, 1997-01-01], step: year}
+      - {name: end_date, type: DATE, derived: "start_date + 1 year"}
+    aux:
+      optimization_guidance: |
+        **PRIORITY — dual axes (Q5):** read is already strong (~9k× read-only / ~8µs hit on
+        the opt quick bench), but **10% write-mix workload_speedup is ~0.37×** (full-rebuild
+        cliff). Do **not** spend attempts on further ≤5% hit-path micro-opts while that cliff
+        remains. Next hypotheses must raise 10% `workload_speedup` via **cheap incremental
+        maintenance**, without regressing read-only.
+
+        Measured context:
+        - Fair SF1 sweep (impl): 0% query ~169×, 10% workload **0.37×**, 50% **0.07×**.
+        - Opt best_valid: read_only ~9k×, 10% write-mix still ~**0.37×**.
+
+        Maintenance realities for this query:
+        - Bench writes are **lineitem point updates** (`l_extendedprice += 0.01` via catalog probe).
+        - Prefer **ApplyDelta** / leaf+ancestor tree updates over `MarkRebuild` + `RebuildAll`.
+        - Align `updated_columns` / mutation interpretation with the probe (price/discount path
+          must actually take the delta path end-to-end — a mismatch silently falls back to rebuild).
+        - Keep reverse/lookup maps off the hot read path (prior A/B that copied multi-million
+          order maps into side state blew hit latency to ~120ms — discard that pattern).
+        - Dimension-key changes may still rebuild; point revenue edits must not.
+
+        Success signal for an attempt: dual-axis score
+        `read_only^0.75 * write_mix^0.25` improves vs best_valid — typically by raising 10%
+        `write_mix_workload_speedup` toward ≥1× (ideally much higher) while keeping
+        `read_only_query_speedup` near the current best.
+  6:
+    parameters:
+      - {name: start_date, type: DATE, date: [1993-01-01, 1997-01-01], step: year}
+      - {name: discount, type: DECIMAL, decimal: [0.02, 0.09, 0.01]}
+      - {name: quantity, type: DECIMAL, decimal: [24, 25, 1], decimals: 2}
+      - {name: end_date, type: DATE, derived: "start_date + 1 year"}
+  7:
+    parameters:
+      - {name: nation1, type: VARCHAR, choice: nations, unique_in: nation_pair}
+      - {name: nation2, type: VARCHAR, choice: nations, unique_in: nation_pair}
+    aux:
+      optimization_guidance: |
+        Q7 is volume shipping between two nations over a fixed shipdate window,
+        grouped by (supp_nation, cust_nation, year). Materialize nation-pair volume
+        aggregates; avoid re-joining full lineitem/orders on every read.
+  8:
+    parameters:
+      - {name: nation_name, type: VARCHAR, choice: nations}
+      - {name: region_name, type: VARCHAR, derived: {from: nation_name, map: nation_regions}}
+      - {name: part_type, type: VARCHAR, format: "{STANDARD|SMALL|MEDIUM|LARGE|ECONOMY|PROMO} {ANODIZED|BURNISHED|PLATED|POLISHED|BRUSHED} {TIN|NICKEL|BRASS|STEEL|COPPER}"}
+    aux:
+      optimization_guidance: |
+        Q8 computes yearly market share for a target nation within a region and part type.
+        Pre-filter region customers / part type; maintain per-year (target volume, total volume).
+  9:
+    parameters:
+      - {name: color, type: VARCHAR, format: "%{@colors}%"}
+    aux:
+      optimization_guidance: |
+        Q9 is **multi-way join + grouped aggregation** with a string bind param:
+        - Filter: `p_name LIKE '%color%'` (color parameter).
+        - Join: part → lineitem → partsupp → supplier → orders → nation.
+        - Per-row profit: `l_extendedprice * (1 - l_discount) - ps_supplycost * l_quantity`.
+        - Output: `GROUP BY nation, o_year` with `SUM(amount)`.
+
+        Structural read-path priorities:
+        1. **Pre-filter parts by color** at build time — avoid scanning all parts on every read.
+        2. **Materialize (nation, o_year) profit aggregates** or dense partial sums — avoid repeating the 6-way join.
+        3. **Chunked lineitem/partsupp state** keyed by partkey or (partkey, suppkey) for scalable maintenance.
+
+        Full redesign is allowed (module.hpp + module.cpp + finalize.cpp + tests + cost model).
+        Sources are bootstrapped; retrieved precedents are non-binding. End with `HYPOTHESIS_PATCH_COMPLETE`.
+  10:
+    parameters:
+      - {name: start_date, type: DATE, month_in: [1993-02-01, 1995-01-01]}
+      - {name: end_date, type: DATE, derived: "start_date + 3 month"}
+  11:
+    parameters:
+      - {name: nation_name, type: VARCHAR, choice: nations}
+      - {name: fraction, type: DOUBLE, expr: "0.0001 / sf", decimals: 9}
+    aux:
+      aux_bench_sweep: {suites: lineitem_only}
+      optimization: {max_iterations: 5, max_attempts_per_iteration: 8, consecutive_fail_stop: 0, no_improvement_stop: 8}
+      optimization_guidance: |
+        Q11 is "important parts": nation-scoped partsupp value per partkey, filtered by a HAVING
+        threshold (national total supply value * fraction).
+
+        Correctness priorities for aux state:
+        1. Maintain nation-scoped aggregates over partsupp (join supplier → nation on nation_name).
+        2. Keep the national denominator (SUM(ps_supplycost * ps_availqty) for the nation) consistent
+           with the HAVING predicate when partsupp/supplier/nation rows change.
+        3. On read, return only partkeys whose per-part value exceeds threshold * national_total.
+
+        Efficiency hints (after correctness):
+        - Precompute per-nation totals and per-(nation, partkey) sums to avoid rescanning partsupp.
+        - Invalidate or incrementally update on deltas to watched columns only.
+  12:
+    parameters:
+      - {name: shipmode1, type: VARCHAR, choice: ship_modes, unique_in: shipmodes}
+      - {name: shipmode2, type: VARCHAR, choice: ship_modes, unique_in: shipmodes}
+      - {name: start_date, type: DATE, date: [1993-01-01, 1997-01-01], step: year}
+      - {name: end_date, type: DATE, derived: "start_date + 1 year"}
+  13:
+    parameters:
+      - {name: comment_pattern, type: VARCHAR, format: "%{@comment_words_1}%{@comment_words_2}%"}
+    aux:
+      optimization_guidance: |
+        Q13 is a customer→order-count histogram after filtering o_comment NOT LIKE pattern.
+        Maintain per-customer order counts (or histogram buckets) under comment-pattern
+        filters; avoid full LEFT JOIN + regroup on every read.
+  14:
+    parameters:
+      - {name: start_date, type: DATE, month_in: [1993-01-01, 1997-12-01]}
+      - {name: end_date, type: DATE, derived: "start_date + 1 month"}
+    aux:
+      partitioning: {strategy: monthly_shipdate, key_function: PartitionKeyFromStartDate}
+  15:
+    parameters:
+      - {name: start_date, type: DATE, month_in: [1993-01-01, 1997-10-01]}
+      - {name: end_date, type: DATE, derived: "start_date + 3 month"}
+    aux:
+      optimization_guidance: |
+        Q15 finds suppliers with MAX quarterly revenue (3-month shipdate window from start_date).
+        Maintain per-supplier revenue in the window (or top-k / max tracker); supplier attr
+        join is small once winners are known.
+  16:
+    parameters:
+      - {name: brand, type: VARCHAR, format: "Brand#{1..5}{1..5}"}
+      - {name: type_pattern, type: VARCHAR, format: "{STANDARD|SMALL|MEDIUM|LARGE|ECONOMY|PROMO} {ANODIZED|BURNISHED|PLATED|POLISHED|BRUSHED}%"}
+      - {name: size1, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size2, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size3, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size4, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size5, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size6, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size7, type: INTEGER, int: [1, 50], unique_in: sizes}
+      - {name: size8, type: INTEGER, int: [1, 50], unique_in: sizes}
+  17:
+    parameters:
+      - {name: brand, type: VARCHAR, format: "Brand#{1..5}{1..5}"}
+      - {name: container, type: VARCHAR, format: "{SM|LG|MED|JUMBO|WRAP} {CASE|BOX|BAG|JAR|PKG|PACK|CAN|DRUM}"}
+    aux:
+      optimization_guidance: |
+        Q17 is **part-grain aggregation + selective filter**:
+        - Subquery: per-`l_partkey`, `0.2 * AVG(l_quantity)` over all lineitems.
+        - Read path: join qualifying parts (brand + container) to lineitems where `l_quantity < avg_quantity`,
+          then `SUM(l_extendedprice) / 7.0`.
+
+        Structural read-path priorities:
+        1. **Materialize per-part quantity thresholds** at build time — avoid rescanning all lineitems for the aggregate.
+        2. **Brand+container part index** — iterate matching parts only, not full part scan + filter.
+        3. **Colocate extendedprice sums** with threshold flags for qualifying lineitems.
+
+        Full redesign is allowed (module.hpp + module.cpp + finalize.cpp + tests + cost model).
+        Sources are bootstrapped; use `rip_grep` / `ast_grep` on reference aux modules. End with `HYPOTHESIS_PATCH_COMPLETE`.
+  18:
+    parameters:
+      - {name: quantity_threshold, type: BIGINT, int: [312, 315]}
+    aux:
+      optimization: {max_iterations: 5, max_attempts_per_iteration: 8, consecutive_fail_stop: 0, no_improvement_stop: 8}
+      optimization_guidance: |
+        Structural read-path priority (from analysis.json viable alternates):
+        1. **compact_join_orderkey_full** — store order metadata (custkey, orderdate, totalprice) colocated
+           with quantity sums; eliminate `ScanOrders` on aux hit. Try this first (smaller scope than full
+           narrow_qualifying). Customer scan may remain for this hypothesis.
+        2. **narrow_qualifying_only** — maintain a qualifying-order index/vector for orders above threshold;
+           read path iterates O(|qualifying|) only. Requires threshold-stable maintenance on lineitem deltas.
+
+        Previous attempts failed on turn limits or build errors — use `write_file` for coordinated multi-region
+        edits after one full read per file. End with `HYPOTHESIS_PATCH_COMPLETE` as soon as the hypothesis
+        is fully implemented; do not keep patching after the edit is complete.
+  19:
+    parameters:
+      - {name: brand1, type: VARCHAR, format: "Brand#{1..5}{1..5}"}
+      - {name: quantity1, type: BIGINT, int: [1, 10]}
+      - {name: brand2, type: VARCHAR, format: "Brand#{1..5}{1..5}"}
+      - {name: quantity2, type: BIGINT, int: [10, 20]}
+      - {name: brand3, type: VARCHAR, format: "Brand#{1..5}{1..5}"}
+      - {name: quantity3, type: BIGINT, int: [20, 30]}
+    aux:
+      optimization_guidance: |
+        Q19 is a scalar discounted revenue over three brand/container/qty/size OR branches
+        with shipmode/shipinstruct filters. Index parts by brand/container/size bands and
+        maintain matching lineitem revenue; Prefer ApplyDelta on part/lineitem edits.
+  20:
+    parameters:
+      - {name: start_date, type: DATE, date: [1993-01-01, 1997-01-01], step: year}
+      - {name: part_name_pattern, type: VARCHAR, format: "{@colors}%"}
+      - {name: nation_name, type: VARCHAR, choice: nations}
+      - {name: end_date, type: DATE, derived: "start_date + 1 year"}
+    aux:
+      optimization_guidance: |
+        Q20 lists in-nation suppliers with excess availqty vs yearly shipped qty for
+        parts matching a name pattern. Materialize part-name filter sets and
+        (part,supp) shipped aggregates; keep partsupp availability checks local.
+  21:
+    parameters:
+      - {name: nation_name, type: VARCHAR, choice: nations, nullable: true}
+    aux:
+      optimization_guidance: |
+        Q21 is **existence-heavy** (correlated EXISTS / NOT EXISTS over lineitem self-joins).
+        Prefer taxonomy patterns #18 (membership/existence counts) and #19 (semijoin filters).
+
+        Structural read-path priorities:
+        1. Precompute per-(orderkey, suppkey) late-shipment and competitor-existence facts at build time
+           so the read path avoids repeated lineitem self-joins.
+        2. Nation-filtered supplier index — iterate qualifying suppliers only, not full supplier scan + filter.
+        3. Dense per-order competitor counts / flags for NOT EXISTS (no other late competitor).
+
+        Full redesign is allowed (module.hpp + module.cpp + finalize.cpp + tests). Read each file once,
+        then use `write_file` for coordinated edits. End with `HYPOTHESIS_PATCH_COMPLETE` when done.
+  22:
+    parameters:
+      - {name: country_code1, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code2, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code3, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code4, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code5, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code6, type: VARCHAR, int: [10, 34], unique_in: codes}
+      - {name: country_code7, type: VARCHAR, int: [10, 34], unique_in: codes}
+    aux:
+      optimization_guidance: |
+        Q22 aggregates customers in selected phone country codes with above-average
+        positive acctbal and no orders. Maintain country-code filtered customer sets,
+        average threshold, and order-existence flags; Prefer ApplyDelta on customer/orders.

@@ -31,8 +31,8 @@ allowed_commands:
 # engine_slots.hpp); the runtime flow is substrate and frozen. Sequential
 # layers, one agent stage each; the orchestrator iterates until the layer's
 # gate passes. Analysis sketches every layer.
-# Schema and dataset (workloads/<bench>/schema.sql, ACCEL_DATASET_DIR) the backend gates load.
-dataset_benchmark: tpch
+# The backend gates load the schema and dataset (workloads/<bench>/schema.sql, ACCEL_DATASET_DIR) of the engine
+# workload's `dataset_benchmark`.
 
 implementation_layers:
   # First: every later layer's gate reaches the engine through host.sh. A layer's `prompt`

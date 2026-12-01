@@ -34,10 +34,8 @@ in another process) see the same settings.
 
 Every substitution parameter of a query is a runtime parameter of its kit, so
 every benchmark, profile and correctness run draws fresh values from the
-parameter domain: the benchmark's generator (its pack's ``params_generator``, e.g.
-``eval/compare/gen_tpch_params.py``), a script run as ``<script> <sets> <seed>`` that prints
-``{"queries": {"<N>": {"sets": [{"verus": "<SQL literals in $n order>"}]}}}``: a kernel
-specialized to fixed parameter values gains nothing.  A *draw* is one seed and
+parameter domains declared in workloads/<bench>/workload.yaml (accel_pipeline.params):
+a kernel specialized to fixed parameter values gains nothing.  A *draw* is one seed and
 the parameter tuples it gives, written to the run's artifacts only when a
 measurement starts, so the agent cannot read the values ahead of it.  Paired
 comparisons take one draw and hand it to both sides.
@@ -48,8 +46,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
-import sys
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -57,8 +53,9 @@ from typing import Any
 
 import yaml
 
-from accel_pipeline.config import load_engine_profile, query_artifacts_dir, with_facts
+from accel_pipeline.config import benchmark_of, load_engine_profile, load_workload_spec, query_artifacts_dir, with_facts
 from accel_pipeline.data import fresh_seed, n_params, split_tuple
+from accel_pipeline.params import Sampler
 from accel_pipeline.layout import PROOFLIB, query_dir, workload_query_sql, workload_schema_sql
 
 
@@ -158,19 +155,17 @@ def build_context(pipeline_config: Any, workload: dict[str, Any], workload_name:
     query_host = load_engine_profile(engine, Path(pipeline_config.pipeline_root))["query_host"]
     if "na" in (runner := query_host["verus_runner"]):
         raise ValueError(f"engine {engine!r} has no Verus kit runner: {runner['na']}")
-    bench = str(workload.get("benchmark_name") or "tpch")
+    bench = benchmark_of(workload)
     crate = str(settings.get("crate") or f"{bench}_q{query}_vgen")
     accel_id = str(settings.get("accelerator_id") or crate)
     prefix = str(settings.get("ffi_prefix") or crate.replace("_", ""))
-    # The query SQL and schema are workload inputs: workloads/<bench>/q<N>.sql, workloads/<bench>/schema.sql.
+    # The query SQL and schema are workload inputs: workloads/<bench>/queries/q<N>.sql, workloads/<bench>/schema.sql.
     sql_rel = settings.get("query_sql") or workload_query_sql(bench, query)
     schema_rel = settings.get("schema_sql") or workload_schema_sql(bench)
-    # The benchmark pack names its datasets (default.yaml keys) and its parameter generator.
-    datasets = dict(getattr(pipeline_config, "datasets", {}) or {})
-    test_db = settings.get("test_db") or str(datasets.get(str(workload.get("test_dataset_key"))) or "")
-    bench_db = settings.get("bench_db") or str(datasets.get(str(workload.get("dataset_key"))) or "")
-    params = settings.setdefault("params", {})
-    params.setdefault("generator", workload.get("params_generator") or "")
+    test_db = settings.get("test_db") or str(workload.get("test_db") or "")
+    bench_db = settings.get("bench_db") or str(workload.get("dataset_db") or "")
+    settings.setdefault("params", {})
+    settings["nullable_params"] = [i for i, p in enumerate(workload.get("parameters") or [], 1) if p.get("nullable")]
     build_dir = settings.get("build_dir") or str(pipeline_config.build_dir)
     lib_dir = settings.get("lib_dir") or str(root / "build-verus")
     # the Verus binary (kept in settings: the MCP server loads the context)
@@ -390,17 +385,11 @@ class Draw:
 
 
 def _generate(ctx: VerusContext, sets: int, seed: int) -> list[str]:
-    """The domain's tuples for this query from the benchmark's generator (run as a script, seeded)."""
-    rel = str(ctx.setting("params.generator") or "")
-    script = ctx.root / rel
-    if not rel or not script.is_file():
-        return []
-    proc = subprocess.run([sys.executable, str(script), str(sets), str(seed)], capture_output=True, text=True,
-                          timeout=120, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"parameter generator failed: {proc.stderr[-500:]}")
-    q = json.loads(proc.stdout)["queries"].get(str(ctx.query)) or {}
-    return [s["verus"] for s in q.get("sets") or [] if s.get("verus")]
+    """The domain's tuples for this query (SQL literals in $n order), seeded, from the declared parameter domains."""
+    spec = load_workload_spec(ctx.root, ctx.benchmark)
+    declared = ((spec.get("queries") or {}).get(ctx.query) or {}).get("parameters") or []
+    sampler = Sampler(declared, spec.get("domains"), spec.get("variables"))
+    return [s["args"] for s in sampler.sets(sets, seed, ctx.query)] if declared else []
 
 
 def new_draw(ctx: VerusContext, tag: str, *, sets: int | None = None, seed: int | None = None) -> Draw | None:
@@ -457,15 +446,15 @@ def check_query(ctx: VerusContext) -> str:
     """'' if the query's $n parameters and its domain agree (preflight); else what is wrong.
     A substitution parameter left as a literal (a LIKE pattern, a factor) would let a kernel specialize to
     one value: the query then takes fewer $n than its domain has.  Literals the benchmark itself fixes
-    (TPC-H Q16's '%Customer%Complaints%') are not substitution parameters and are fine."""
+    (a LIKE pattern the query always uses) are not substitution parameters and are fine."""
     if not ctx.query_sql or not Path(ctx.query_sql).is_file():
         return ""
     want = n_params(Path(ctx.query_sql).read_text(encoding="utf-8"))
     gen = _generate(ctx, 8, 1)
     if not gen:
         return "" if not want else (
-            f"no parameter domain for {ctx.benchmark} q{ctx.query} ({want} $n parameters): the benchmark pack's "
-            f"params_generator ({ctx.setting('params.generator') or 'unset'}) gives no tuples for it")
+            f"no parameter domain for {ctx.benchmark} q{ctx.query} ({want} $n parameters): declare its parameters "
+            f"and their domains in workloads/{ctx.benchmark}/workload.yaml")
     bad = [t for t in gen if len(split_tuple(t)) != want]
     if bad:
         return (f"{ctx.query_sql} takes {want} $n parameters but its domain's tuples have {len(split_tuple(bad[0]))} "

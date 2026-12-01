@@ -5,6 +5,7 @@
 
 workload_kind: engine_backend
 engine_name: duckdb
+dataset_benchmark: tpch      # the workload whose schema and data the backend's gates load
 allow_update_existing: false
 
 agent_hidden_trees:

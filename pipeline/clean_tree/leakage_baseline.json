@@ -3,10 +3,11 @@
   "engine": 5
  },
  "CMakeLists.txt": {
-  "engine": 10
+  "engine": 8,
+  "path": 2
  },
  "README.md": {
-  "engine": 9,
+  "engine": 11,
   "path": 2
  },
  "cmake/Backend.cmake": {
@@ -20,10 +21,6 @@
  },
  "eval/bench/sec_edgar/load_data.py": {
   "engine": 9
- },
- "eval/bench/sec_edgar/schema_reference.md": {
-  "engine": 2,
-  "symbol": 2
  },
  "eval/compare/plot_cycle.py": {
   "engine": 9
@@ -59,15 +56,6 @@
  "eval/harness/float_order_ties.hpp": {
   "engine": 4
  },
- "eval/tests/make_sec_edgar_test_db.cpp": {
-  "engine": 5
- },
- "eval/tests/make_test_db.cpp": {
-  "engine": 7
- },
- "eval/tests/make_tpch_test_db.cpp": {
-  "engine": 5
- },
  "eval/tests/test_aux_runtime.cpp": {
   "engine": 3
  },
@@ -101,18 +89,8 @@
  "pipeline/config/aux_state.yaml": {
   "engine": 3
  },
- "pipeline/config/benchmark_packs/sec_edgar.yaml": {
-  "engine": 5,
-  "path": 6
- },
- "pipeline/config/benchmark_packs/tpch.yaml": {
-  "path": 1
- },
  "pipeline/config/benchmark_packs/tpch_sf20_aux_sweep.yaml": {
   "engine": 3
- },
- "pipeline/config/default.yaml": {
-  "path": 1
  },
  "pipeline/config/packs/tpch_aux_parallel.yaml": {
   "engine": 1
@@ -126,12 +104,6 @@
  },
  "pipeline/config/packs/tpch_regen_all22.yaml": {
   "engine": 1
- },
- "pipeline/config/sec_edgar_aux_state.yaml": {
-  "path": 3
- },
- "pipeline/config/verus.yaml": {
-  "engine": 3
  },
  "pipeline/config/workloads/engine_.template.yaml": {
   "path": 2
@@ -148,52 +120,7 @@
   "path": 5,
   "target": 2
  },
- "pipeline/config/workloads/kestrel_q1_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q1.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q1_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q2.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q24.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q24_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q2_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q3.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q3_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q4.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q4_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q6.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/sec_edgar_q6_aux.yaml": {
-  "engine": 1
- },
- "pipeline/config/workloads/tpch_q.template.yaml": {
-  "engine": 1
- },
  "pipeline/config/workloads/tpch_q21_verus_smoke.yaml": {
-  "engine": 2
- },
- "pipeline/config/workloads/tpch_q_aux.template.yaml": {
   "engine": 1
  },
  "pipeline/gates/README_runtime_gates.md": {
@@ -208,9 +135,6 @@
  },
  "pipeline/gates/tests/test_gate_plumbing.py": {
   "engine": 3
- },
- "pipeline/orchestrator/accel_pipeline/cli.py": {
-  "engine": 1
  },
  "pipeline/orchestrator/accel_pipeline/config.py": {
   "engine": 7
@@ -236,17 +160,9 @@
   "symbol": 1
  },
  "pipeline/orchestrator/accel_pipeline/verus/actions.py": {
-  "engine": 15,
-  "engine_branch": 1,
-  "target": 3
+  "target": 1
  },
  "pipeline/orchestrator/accel_pipeline/verus/context.py": {
-  "engine": 1,
-  "target": 2
- },
- "pipeline/orchestrator/accel_pipeline/verus/stages.py": {
-  "engine": 3,
-  "engine_branch": 1,
   "target": 1
  },
  "pipeline/orchestrator/pyproject.toml": {
@@ -277,16 +193,15 @@
   "engine": 1,
   "path": 1
  },
- "pipeline/orchestrator/tests/test_benchmark_pack.py": {
-  "engine": 8,
-  "path": 4,
-  "symbol": 1
- },
  "pipeline/orchestrator/tests/test_canary_resume.py": {
   "path": 3
  },
+ "pipeline/orchestrator/tests/test_cli.py": {
+  "path": 3
+ },
  "pipeline/orchestrator/tests/test_config.py": {
-  "engine": 26,
+  "engine": 27,
+  "path": 1,
   "symbol": 2
  },
  "pipeline/orchestrator/tests/test_engine_backend.py": {
@@ -349,8 +264,16 @@
   "engine": 1,
   "engine_branch": 1
  },
+ "pipeline/orchestrator/tests/test_test_db.py": {
+  "engine": 6
+ },
  "pipeline/orchestrator/tests/test_verus.py": {
   "engine": 1
+ },
+ "pipeline/orchestrator/tests/test_workload_spec.py": {
+  "engine": 11,
+  "path": 5,
+  "symbol": 1
  },
  "pipeline/prompts/aux_state/shared/aux_state_taxonomy.md": {
   "symbol": 4
@@ -379,20 +302,9 @@
  "pipeline/templates/engine_backend/scan.hpp.tpl": {
   "symbol": 2
  },
- "pipeline/templates/sec_edgar/benchmark_template.cpp": {
-  "engine": 5,
-  "include": 1,
-  "path": 1,
-  "symbol": 1
- },
- "pipeline/templates/sec_edgar/test_template.cpp": {
-  "engine": 5,
-  "include": 1,
-  "path": 1,
-  "symbol": 1
- },
  "scripts/bootstrap.sh": {
-  "engine": 11
+  "engine": 16,
+  "path": 4
  },
  "scripts/calibrate_rf_cost_models.py": {
   "engine": 4,
@@ -418,9 +330,6 @@
   "path": 2,
   "target": 1
  },
- "scripts/create_sec_edgar_test_db.py": {
-  "engine": 13
- },
  "scripts/gen_tpch_refresh_sets.sh": {
   "engine": 4
  },
@@ -428,8 +337,14 @@
   "path": 3,
   "target": 1
  },
+ "scripts/generate_tpch_tbl.sh": {
+  "engine": 4
+ },
  "scripts/make_kestrel_dataset.py": {
   "engine": 5
+ },
+ "scripts/make_test_db.py": {
+  "engine": 7
  },
  "scripts/make_tpch_magnitude_dbs.sh": {
   "engine": 9
@@ -470,7 +385,7 @@
   "engine": 17
  },
  "scripts/setup_sec_edgar_test_db.sh": {
-  "engine": 7
+  "engine": 2
  },
  "scripts/setup_tpch_sf1_db.sh": {
   "engine": 14
@@ -480,9 +395,6 @@
  },
  "scripts/setup_tpch_sf_db.sh": {
   "engine": 25
- },
- "scripts/setup_tpch_test_db.sh": {
-  "engine": 6
  },
  "scripts/summarize_shared_interface_sweep.py": {
   "engine": 3,
@@ -495,6 +407,9 @@
   "engine": 2,
   "path": 2,
   "target": 2
+ },
+ "scripts/test_sql2verus.sh": {
+  "path": 3
  },
  "scripts/validate_tpch_refresh_sets.py": {
   "engine": 5
@@ -548,13 +463,42 @@
  "substrate/verus/sql2verus/tests/sec/s4.inputs": {
   "symbol": 2
  },
+ "workloads/kestrel/workload.yaml": {
+  "engine": 1
+ },
+ "workloads/null_double/workload.yaml": {
+  "engine": 1
+ },
+ "workloads/sec_edgar/schema_reference.md": {
+  "engine": 2,
+  "symbol": 2
+ },
+ "workloads/sec_edgar/templates/benchmark_template.cpp": {
+  "engine": 5,
+  "include": 1,
+  "path": 2,
+  "symbol": 1
+ },
+ "workloads/sec_edgar/templates/test_template.cpp": {
+  "engine": 5,
+  "include": 1,
+  "path": 2,
+  "symbol": 1
+ },
  "workloads/sec_edgar/test_db_subset.sql": {
   "engine": 2
+ },
+ "workloads/sec_edgar/workload.yaml": {
+  "engine": 6,
+  "path": 5
  },
  "workloads/tpch/schema_constraints.sql": {
   "target": 1
  },
  "workloads/tpch/test_db_subset.sql": {
   "engine": 2
+ },
+ "workloads/tpch/workload.yaml": {
+  "engine": 1
  }
 }

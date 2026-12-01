@@ -78,8 +78,8 @@ def make_engine(tmp: Path, monkeypatch, *, up: bool = True, **limits) -> DataToo
     profile = repo / "pipeline" / "config" / "workloads" / "engine_fake.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text(PROFILE)
-    (repo / "workloads" / "acme").mkdir(parents=True)
-    (repo / "workloads" / "acme" / "q1.sql").write_text(QUERY)
+    (repo / "workloads" / "acme" / "queries").mkdir(parents=True)
+    (repo / "workloads" / "acme" / "queries" / "q1.sql").write_text(QUERY)
     monkeypatch.setenv("FAKE_ENGINE_DB", str(make_dataset(tmp / "acme.sqlite")))
     state = tmp / "state"
     monkeypatch.setenv("ACCEL_ENGINE_STATE_DIR", str(state))

@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from accel_pipeline import layout
 from accel_pipeline.config import (
+    benchmark_of,
     MeasurementConfig,
     PipelineConfig,
     find_repo_root,
@@ -804,7 +805,7 @@ def _suite_write_mix(workload: dict[str, Any]) -> dict[str, Any] | None:
     """The query's own write-frequency distribution (its test suite's write_mix.yaml), capped at the
     optimization bench's `max_pct`; None when the query has no suite."""
     try:
-        path = suite_path(find_repo_root(), str(workload.get("benchmark_name", "tpch")), int(workload["query_number"]))
+        path = suite_path(find_repo_root(), benchmark_of(workload), int(workload["query_number"]))
         mix = read_write_mix(path)
     except (FileNotFoundError, KeyError, ValueError):
         return None
@@ -2290,7 +2291,7 @@ def measure_quick_benchmark(
         line
         for failure in check_measurement(
             rows, workload=workload, phase="attempt", config=pipeline_config.measurement, bench_binary=bin_path,
-            query_dir=repo / layout.query_dir(str(workload.get("benchmark_name", "tpch")), query),
+            query_dir=repo / layout.query_dir(benchmark_of(workload), query),
         )
         for line in failure.diagnosis
     ]

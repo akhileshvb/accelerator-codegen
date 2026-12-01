@@ -44,7 +44,6 @@ shopt -s nullglob
 remove=(
   accelerators/*/q[0-9]*
   accelerators/*/build.cmake accelerators/*/verus_world
-  workloads/*/q[0-9]*.inputs
   pipeline/artifacts pipeline/verus_runs
 )
 (( NO_BACKENDS )) && remove+=(backends/*)

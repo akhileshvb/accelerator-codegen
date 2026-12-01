@@ -5,6 +5,7 @@
 
 workload_kind: engine_backend
 engine_name: postgres
+dataset_benchmark: tpch      # the workload whose schema and data the backend's gates load
 allow_update_existing: false
 
 # Gates this engine's hand-kept backend does not meet yet (follow-up: the fallback trap and the

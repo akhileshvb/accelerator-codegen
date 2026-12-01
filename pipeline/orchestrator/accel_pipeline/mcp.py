@@ -158,7 +158,9 @@ def _build_context(args: argparse.Namespace):
     repo_root = Path(args.repo_root or os.environ.get("ACCEL_PIPELINE_REPO_ROOT") or find_repo_root())
     pipeline_config = load_pipeline_config(repo_root=repo_root)
     query = _resolve_query(args)
-    workload_name = args.workload or os.environ.get("ACCEL_PIPELINE_WORKLOAD") or "tpch_q3"
+    workload_name = args.workload or os.environ.get("ACCEL_PIPELINE_WORKLOAD") or ""
+    if not workload_name:
+        raise SystemExit("no workload: pass --workload or set ACCEL_PIPELINE_WORKLOAD")
     stage = args.stage or os.environ.get("ACCEL_PIPELINE_STAGE") or _DEFAULT_STAGE
     optimization_iter = int(args.optimization_iter or _env_int("ACCEL_PIPELINE_OPT_ITER", 0))
     workload = load_workload(workload_name, repo_root, engine=os.environ.get("ACCEL_PIPELINE_ENGINE", ""))
@@ -416,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
 
     stage = args.stage or os.environ.get("ACCEL_PIPELINE_STAGE") or _DEFAULT_STAGE
     workload_name = args.workload or os.environ.get("ACCEL_PIPELINE_WORKLOAD") or ""
+    if not workload_name:
+        raise SystemExit("no workload: pass --workload or set ACCEL_PIPELINE_WORKLOAD")
     modes = active_modes(stage, workload_name)
     if modes != ["verus"]:
         register_core(tool, _call)

@@ -4,7 +4,7 @@
   verus_kit_bench.py reads <bench> <queries,..> [sets=5] [reps=5] [--parallel N]
   verus_kit_bench.py apply <bench> <kit_id> <probe_args> <n_batches>
 
-reads: params from eval/bench/<bench>/gen_params.py, the query from workloads/<bench>/q<N>.sql ($n -> literals),
+reads: params from eval/harness/gen_params.py, the query from workloads/<bench>/queries/q<N>.sql ($n -> literals),
 the kit as accel_<bench>_q<N>_vgen(args).  Per param set one untimed warm-up of each, then `reps` timed reps.
 Prints one JSON line per (query, set) and a summary line per query (ms, median [min, max]).
 apply: a batch = one submission's rows in every table keyed by adsh, copied under a fresh adsh in one transaction;
@@ -63,16 +63,16 @@ def counts(cur):
 
 def reads(bench, queries, sets, reps, parallel):
     params = json.loads(subprocess.check_output(
-        [sys.executable, f"{ROOT}/eval/bench/{bench}/gen_params.py", str(sets), "1"]))["queries"]
+        [sys.executable, f"{ROOT}/eval/harness/gen_params.py", bench, str(sets), "1"]))["queries"]
     cur = connect().cursor()
     cur.execute(f"SET max_parallel_workers_per_gather = {parallel}")
     for q in queries:
-        sql = "\n".join(l for l in open(f"{ROOT}/workloads/{bench}/q{q}.sql").read().splitlines()
+        sql = "\n".join(l for l in open(f"{ROOT}/workloads/{bench}/queries/q{q}.sql").read().splitlines()
                         if not l.lstrip().startswith("--"))
         kit = f"accel_{bench}_q{q}_vgen"
         plains, accels, speedups = [], [], []
         for s in params[str(q)]["sets"]:
-            args = s["verus"]
+            args = s["args"]
             query = bind(sql, args)
             before = counts(cur)
             _, arows = timed(cur, f"SELECT * FROM {kit}({args})")  # the first call may build

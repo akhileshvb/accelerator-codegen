@@ -4,7 +4,7 @@
 # with the kit's workload (accelerators/<bench>/qN/tests/workload: setup.sql, params.sql,
 # txns/) and the declared schema's NOT NULL constraints (workloads/<bench>/schema_constraints.sql).
 # validate (no accelerator) first checks the workload itself against the query
-# (workloads/<bench>/qN.sql): setup runs, every tuple evaluates, every txn applies in sequence.
+# (workloads/<bench>/queries/qN.sql): setup runs, every tuple evaluates, every txn applies in sequence.
 # Prints a summary table; exit 1 if any kit has a mismatch or a failed run.
 #
 #   scripts/run_verus_kit_tests.sh <build_dir> [query ...]      (default: all 22)
@@ -13,7 +13,7 @@
 #   BENCH        tpch    (null_double: NULL and DOUBLE cells, TEST_DB from
 #                accelerators/null_double/q1/tests/make_test_db.sh)
 #   TEST_DB      pristine test database, never modified (default ../accelerator-codegen-duckdb/tpch_test.duckdb;
-#                scripts/setup_tpch_test_db.sh makes one from the current schema: BIGINT keys, which the
+#                scripts/make_test_db.py makes one from the current schema: BIGINT keys, which the
 #                big-key transactions of the workloads (keys up to 2^62) need)
 #   OUT          results dir (default <build_dir>/verus_kit_tests): qN_<mode>.{json,err,rc}, summary.txt
 #   MODES        "validate differential snapshots"     STORE  ACCEL_AUX_STORE (default verus_global)
@@ -22,7 +22,7 @@
 #   KIT_JOBS     kits run in parallel (default 1; each run has its own database copy)
 #   TIMEOUT      per run, seconds (default 900)
 #   ACCEL_VERUS_SCHEMA_SQL  overrides the schema constraints
-# A query with workloads/<bench>/qN.bounds.sql (eval/harness/float_bounds.hpp) rounds DOUBLE SUM / AVG in an
+# A query with workloads/<bench>/queries/qN.bounds.sql (eval/harness/float_bounds.hpp) rounds DOUBLE SUM / AVG in an
 # engine-chosen order: its answers are accepted iff admissible, not only if equal to the reference.
 # The kits must be built into <build_dir> (ACCEL_VERUS_LIB_DIR at configure time, then the
 # verus_kit_runner target); see scripts/build_verus_crate.sh and scripts/build_verus_world.sh.
@@ -50,13 +50,13 @@ run_one() {  # q mode
   local q=$1 mode=$2 spec="${ROOT}/accelerators/${BENCH}/q$1/tests/workload" db="${OUT}/dbs/q$1_$2.duckdb" args
   if [[ ! -d "${spec}/txns" ]]; then echo "missing" > "${OUT}/q${q}_${mode}.rc"; return; fi
   case ${mode} in
-    validate)     args=("${db}" "${spec}" "${ROOT}/workloads/${BENCH}/q${q}.sql") ;;
+    validate)     args=("${db}" "${spec}" "${ROOT}/workloads/${BENCH}/queries/q${q}.sql") ;;
     differential) args=("${db}" "${BENCH}_q${q}_vgen" "${spec}" "${DIFF_EVERY:-10}") ;;
     snapshots)    args=("${db}" "${BENCH}_q${q}_vgen" "${spec}" "${SNAP_WRITES:-200}" "${SNAP_READERS:-4}" "${SNAP_SEED:-1}") ;;
     *) echo "unknown mode ${mode}" >&2; return ;;
   esac
   rm -f "${db}" "${db}.wal"; cp "${TEST_DB}" "${db}"
-  local bounds="${ROOT}/workloads/${BENCH}/q${q}.bounds.sql"; [[ -f "${bounds}" ]] || bounds=  # rounded DOUBLE aggregates
+  local bounds="${ROOT}/workloads/${BENCH}/queries/q${q}.bounds.sql"; [[ -f "${bounds}" ]] || bounds=  # rounded DOUBLE aggregates
   VERUS_KIT_BOUNDS_SQL="${bounds}" ACCEL_AUX_STORE="${STORE:-verus_global}" ACCEL_VERUS_SCHEMA_SQL="${SCHEMA}" \
     timeout "${TIMEOUT}" "${RUNNER}" "${mode}" "${args[@]}" \
     > "${OUT}/q${q}_${mode}.json" 2> "${OUT}/q${q}_${mode}.err"

@@ -11,8 +11,8 @@ freezes (pipeline/orchestrator/accel_pipeline/verus/actions.py:add_random_params
   2. edge tuples         (this script) edge cases of a parameter that replaced a
                          literal after the tests were written (see FORMER_LITERAL);
   3. RANDOM_PARAMS_MARK  then SETS random sets drawn from the TPC-H domain
-                         (spec 2.4 / qgen, eval/compare/gen_tpch_params.py, the
-                         generator the pipeline itself calls), with a fixed seed.
+                         (spec 2.4 / qgen: the domains of workloads/tpch/workload.yaml,
+                         eval/harness/gen_params.py, the sampler the pipeline itself uses), with a fixed seed.
 
 Sections 2 and 3 are regenerated on every run (reproducible: same seed, same
 file).  Curated tuples written before a literal became a parameter have one value
@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GENERATOR = ROOT / "eval/compare/gen_tpch_params.py"
+GENERATOR = ROOT / "eval/harness/gen_params.py"
 # exactly the pipeline's marker (actions.py), so its add_random_params sees the block as present
 RANDOM_PARAMS_MARK = "-- random parameter sets drawn from the domain when the tests were frozen"
 EDGE_MARK = "-- edge cases of a parameter that was a literal when the tests were written (scripts/gen_verus_kit_params.py)"
@@ -139,10 +139,10 @@ def kit_arity(q: int) -> int:
 
 def domain_sets(sets: int, seed: int) -> dict[int, list[str]]:
     """The Verus argument lists of `sets` random draws per query (as the pipeline calls the generator)."""
-    proc = subprocess.run([sys.executable, "-I", str(GENERATOR), str(sets), str(seed)], capture_output=True,
+    proc = subprocess.run([sys.executable, "-I", str(GENERATOR), "tpch", str(sets), str(seed)], capture_output=True,
                           text=True, check=True)
     qs = json.loads(proc.stdout)["queries"]
-    return {int(q): [s["verus"] for s in v["sets"]] for q, v in qs.items()}
+    return {int(q): [s["args"] for s in v["sets"]] for q, v in qs.items()}
 
 
 def render(q: int, text: str, drawn: list[str], sets: int, seed: int) -> tuple[str, list[str]]:
@@ -182,7 +182,7 @@ def render(q: int, text: str, drawn: list[str], sets: int, seed: int) -> tuple[s
             vals[pos] = e
             out.append(", ".join(vals))
     out.append(RANDOM_PARAMS_MARK)
-    out.append(f"-- {len(drawn)} sets, seed {seed} (eval/compare/gen_tpch_params.py {sets} {seed}; "
+    out.append(f"-- {len(drawn)} sets, seed {seed} (eval/harness/gen_params.py tpch {sets} {seed}; "
                "regenerate: scripts/gen_verus_kit_params.py)")
     for t in drawn:
         if len(split_tuple(t)) != n:

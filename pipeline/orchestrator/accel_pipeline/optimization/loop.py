@@ -459,7 +459,7 @@ def _smoke_regex(workload: dict, paths: dict[str, str]) -> str:
         explicit = paths.get("aux_ctest_smoke_regex") or workload.get("aux_ctest_smoke_regex")
         if explicit:
             return str(explicit)
-        return f"{workload.get('benchmark_name', 'tpch')}_q{int(workload.get('query_number', 0) or 0)}_aux"
+        return f"{benchmark_of(workload)}_q{int(workload.get('query_number', 0) or 0)}_aux"
     return str(paths.get("ctest_smoke_regex") or paths.get("test_target", ""))
 
 
@@ -1109,7 +1109,7 @@ class _Iteration:
         failures = check_measurement(
             baseline, workload=self.workload, phase="baseline", config=self.cfg.measurement,
             bench_binary=self.cfg.build_dir / target,
-            query_dir=self.cfg.repo_root / query_dir(str(self.workload.get("benchmark_name", "tpch")), int(self.workload.get("query_number", self.query))))
+            query_dir=self.cfg.repo_root / query_dir(benchmark_of(self.workload), int(self.workload.get("query_number", self.query))))
         if failures:
             raise StageFailure(failures[0])
         self.baseline = baseline

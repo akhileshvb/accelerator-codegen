@@ -9,7 +9,7 @@
 // answer or not, groups whose values are within the bound of each other may swap places or
 // straddle a LIMIT cut.
 //
-// A query declares its bounds by a bounds query (workloads/<bench>/q<N>.bounds.sql, same parameters):
+// A query declares its bounds by a bounds query (workloads/<bench>/queries/q<N>.bounds.sql, same parameters):
 // one row per candidate group, the query's output columns in order, and after each DOUBLE
 // aggregate its interval <col>__lo / <col>__hi (the exact value -+ the bound), then __may (the
 // group is in the answer for some admissible choice) and __must (for every one).  The accelerator's

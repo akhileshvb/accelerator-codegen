@@ -1,0 +1,24 @@
+# What every benchmark's workloads get from the pipeline, whatever the benchmark: policy, not facts (the facts
+# are workloads/<bench>/workload.yaml). {bench} is the benchmark's directory name under workloads/.
+
+write_paths:
+  - accelerators/{bench}/**
+  - eval/tests/test_support/**
+  - eval/bench/{bench}/**
+
+allowed_commands:
+  - "^ctest -R {bench}_q\\d+.*$"
+
+post_implementation_gates: [correctness, baseline, profile]
+post_optimization_gates: [correctness, baseline, profile, fairness]
+post_audit_gates: [fairness]
+
+# a workload that declares a scale dataset (workload.yaml `datasets: scale:`) also runs the scale gate
+scale_gates:
+  post_optimization_gates: [sf10]
+  post_audit_gates: [sf10]
+
+fairness:
+  kernel_search_paths:
+    - accelerators/{bench}/q{N}/{engine}/base/single-threaded/kernel.cpp
+    - accelerators/{bench}/q{N}/{engine}/base/single-threaded/fused_scan.cpp

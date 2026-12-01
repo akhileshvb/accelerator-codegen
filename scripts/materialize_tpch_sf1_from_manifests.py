@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFESTS = ROOT / "accelerators" / "tpch"
-DEFAULT_OUT = ROOT / "workloads" / "tpch" / "instances"
+DEFAULT_OUT = ROOT / "accelerators" / "tpch" / "instances"
 
 
 def _parse_entry_args(arg_blob: str) -> list:

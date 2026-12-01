@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NULL-able and DOUBLE cells through the Verus kit, end to end, on a cut of the SEC EDGAR
-# `num` table (TPC-H has neither).  The query is workloads/null_double/q1.sql; sql2verus
+# `num` table (TPC-H has neither).  The query is workloads/null_double/queries/q1.sql; sql2verus
 # generates its spec, obligations, world, FFI, header and host glue into
 # accelerators/null_double/q1/verus_kit/null_double_q1_vgen/; the kernel there (kernel.rs,
 # f64bits.rs) is written by hand and verified against them, then built with its world.
@@ -25,7 +25,7 @@ KIT="${ROOT}/accelerators/${BENCH}/q1/verus_kit/${BENCH}_q1_vgen"
 
 cargo build --release --quiet --manifest-path "${ROOT}/substrate/verus/sql2verus/Cargo.toml"
 "${CARGO_TARGET_DIR:-${ROOT}/substrate/verus/sql2verus/target}/release/sql2verus" \
-  --schema "${ROOT}/workloads/${BENCH}/schema.sql" --query "${ROOT}/workloads/${BENCH}/q1.sql" \
+  --schema "${ROOT}/workloads/${BENCH}/schema.sql" --query "${ROOT}/workloads/${BENCH}/queries/q1.sql" \
   --out "${KIT}/crate/src/gen_spec.rs" --obligations "${KIT}/crate/src/gen_obligations.rs" \
   --world "${KIT}/crate/src/gen_world.rs" --ffi "${KIT}/crate/src/gen_ffi.rs" \
   --ffi-header "${KIT}/${BENCH}_q1_vgen_verus.h" --ffi-prefix nulldoubleq1vgen \

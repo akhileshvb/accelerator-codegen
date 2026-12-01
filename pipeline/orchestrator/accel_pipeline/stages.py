@@ -1103,7 +1103,7 @@ def _default_binding_texts(repo: Path, workload: dict[str, Any], benchmark: str,
     """The query's default arguments as text ([] when the bound reference SQL does not line up with the template)."""
     from accel_pipeline.data import binding_texts, default_binding
 
-    template, bound = repo / "workloads" / benchmark / f"q{query}.sql", Path(workload["reference_sql_path"])
+    template, bound = repo / workload_query_sql(benchmark, query), Path(workload["reference_sql_path"])
     return binding_texts(default_binding(template.read_text(encoding="utf-8"), bound.read_text(encoding="utf-8"))) or []
 
 
@@ -1127,9 +1127,9 @@ def materialize_registration(pipeline_config: PipelineConfig, workload: dict[str
     facts = with_facts(repo, workload, query)
     accelerator_id = str(workload["accelerator_id"])
     template_sql = read_workload_file(repo / workload_query_sql(benchmark, query), "query template").strip().rstrip(";")
-    # A workload with a parameter generator (eval/bench/<benchmark>/gen_params.py) has no default binding: the entry's
-    # SQL is the $n template, not the literal instance.
-    parameterized = bool(workload.get("parameters")) and (repo / "eval" / "bench" / benchmark / "gen_params.py").is_file()
+    # A workload that declares no default binding (workload.yaml `default_binding: false`): the entry's SQL is the $n
+    # template, not the reference binding.
+    parameterized = bool(workload.get("parameters")) and workload.get("default_binding") is False
     values = {
         "benchmark_name": benchmark,
         "engine_name": engine,

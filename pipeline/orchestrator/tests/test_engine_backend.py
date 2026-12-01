@@ -111,7 +111,7 @@ def test_engine_write_paths_allow_adapter_edits():
     assert ok4, reason4
     # another engine's backend, the substrate and query directories stay closed
     for rel in ("backends/duckdb/api/register.cpp", "substrate/aux/core/aux_types.hpp",
-                "accelerators/tpch/q6/mysql/aux/module.cpp", "workloads/tpch/q6.sql"):
+                "accelerators/tpch/q6/mysql/aux/module.cpp", "workloads/tpch/queries/q6.sql"):
         ok5, reason5 = write_allowed(
             REPO_ROOT, rel, query=0, stage="impl_runtime", write_paths=merged.write_paths + ["**"],
             pipeline_config=merged, benchmark="engine",

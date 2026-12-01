@@ -8,12 +8,12 @@
 '%unusual%'
 '%'
 -- random parameter sets drawn from the domain when the tests were frozen
--- 8 sets, seed 20261014 (eval/compare/gen_tpch_params.py 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
-'%pending%accounts%'
-'%special%packages%'
+-- 8 sets, seed 20261014 (eval/harness/gen_params.py tpch 8 20261014; regenerate: scripts/gen_verus_kit_params.py)
+'%special%accounts%'
+'%unusual%requests%'
 '%pending%deposits%'
 '%pending%packages%'
-'%unusual%deposits%'
-'%unusual%packages%'
+'%pending%requests%'
+'%express%requests%'
 '%express%accounts%'
-'%express%deposits%'
+'%pending%accounts%'

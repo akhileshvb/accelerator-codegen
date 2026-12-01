@@ -47,7 +47,8 @@ from accel_pipeline.config import (
     make_model_id,
     workload_supported_engines,
 )
-from accel_pipeline.layout import workload_query_sql, workload_schema_sql
+from accel_pipeline.layout import workload_query_sql, workload_schema_sql, workload_yaml
+from accel_pipeline.params import validate as validate_parameters
 from accel_pipeline.repair import (
     EXIT_STOPPED,
     Failure,
@@ -218,7 +219,7 @@ def run_main(argv: list[str] | None = None) -> int:
 def _run_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Accelerator codegen agent pipeline")
     parser.add_argument("--query", type=int, required=True)
-    parser.add_argument("--workload", type=str, default="tpch_q3")
+    parser.add_argument("--workload", type=str, required=True)
     parser.add_argument(
         "--engine",
         default="",
@@ -756,13 +757,11 @@ def workload(probe: Probe) -> list[str]:
         return path.read_text(encoding="utf-8") if path.is_file() else None
 
     has(workload_schema_sql(str(wl.get("dataset_benchmark") or bench)), "the schema")
-    has(Path("workloads") / bench / "test_db_subset.sql", "the test-database subset (the ctest fixture builds from it)")
+    has(workload_yaml(bench), "the workload definition")
     template = has(workload_query_sql(bench, probe.query), "the query template")
     reference = wl.get("reference_sql_path")
-    if not reference:
-        problems.append("the workload sets no reference_sql_path (the query at its default binding)")
-    elif (text := has(reference, "the reference SQL (reference_sql_path)")) and PLACEHOLDER.search(text):
-        problems.append(f"reference_sql_path {reference} holds unbound $n placeholders: it must be the query at its default binding")
+    if (text := has(reference, "the reference SQL (rendered from the template at its reference binding)")) and PLACEHOLDER.search(text):
+        problems.append(f"{reference} holds unbound $n placeholders: the template numbers a parameter the workload does not declare")
     if template is not None:
         numbers = {int(n) for n in PLACEHOLDER.findall(template)}
         if numbers != set(range(1, len(numbers) + 1)):
@@ -774,11 +773,12 @@ def workload(probe: Probe) -> list[str]:
             sqlglot.exp.DataType.build(str(p["type"]))
         except Exception:  # noqa: BLE001 - a missing key or a type sqlglot cannot parse
             problems.append(f"parameter {p!r} needs a name and a SQL type")
+    problems += validate_parameters(wl.get("parameters") or [], wl.get("domains"))
     if wl.get("workload_kind") == "aux_state" and not ((wl.get("aux_bench_sweep") or {}).get("suites") or wl.get("aux_bench_suites")):
         problems.append("the workload names no write suite: set aux_bench_sweep.suites in its workload config")
-    if wl.get("dataset_key") and not wl.get("dataset_db"):
-        problems.append(f"dataset {wl['dataset_key']!r} has no `datasets:` entry in the pipeline config, or its environment variable is unset (scripts/bootstrap.sh prints the values to put in .env)")
-    elif wl.get("dataset_db") and not Path(wl["dataset_db"]).exists():
+    if not wl.get("dataset_db"):
+        problems.append(f"the iteration database is unavailable: {wl['db_env_var']} is unset (scripts/bootstrap.sh prints the values to put in .env)")
+    elif not Path(wl["dataset_db"]).exists():
         problems.append(f"the source database {wl['dataset_db']} does not exist (scripts/bootstrap.sh creates it)")
     return problems
 
@@ -929,7 +929,6 @@ from accel_pipeline.prompts import render_prompt, resolve_prompt_path
 
 
 SMOKE_DIR = Path(__file__).resolve().parents[1] / "tests" / "smoke"
-DEFAULT_SMOKE_WORKLOAD = "tpch_q14_aux"
 
 
 def _engine_of(workload: str, engine: str | None) -> str:
@@ -1022,7 +1021,7 @@ def build_parser() -> argparse.ArgumentParser:
         return sub
 
     run = add("run", cmd_run, "run one query end to end in this tree (agents call real models)")
-    run.add_argument("workload", help="e.g. tpch_q3_aux")
+    run.add_argument("workload", help="<bench>_q<N>_aux or <bench>_q<N>: query N of workloads/<bench>/workload.yaml")
     run.add_argument("--engine", default=None, help="default: the workload's first supported engine")
     run.add_argument("--query", type=int, help="default: the workload's query number")
     run.add_argument("--models", type=Path, help="models config (default: pipeline/config/models.yaml)")
@@ -1057,7 +1056,7 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--mode", choices=["cpp", "verus"], help="default: the workload's mode")
 
     smoke = add("smoke", cmd_smoke, "run the pipeline with a scripted agent in a clean tree: no model calls, minutes")
-    smoke.add_argument("--workload", default=DEFAULT_SMOKE_WORKLOAD)
+    smoke.add_argument("--workload", required=True, help="a fixture under tests/smoke/fixtures, or a workload name")
     smoke.add_argument("--engine", default=None, help="default: the workload's first supported engine")
     smoke.add_argument("--mode", choices=["cpp", "verus"], help="default: the workload's mode; verus replays recorded agents")
     cases = smoke.add_mutually_exclusive_group()

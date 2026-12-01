@@ -2,14 +2,19 @@
 # From a fresh clone to a green `accel check`: prerequisites, the capture fork, the build, the iteration and test
 # databases, the dataset directory. Idempotent: finished steps are skipped. Prints the environment to put in .env.
 #
-#   scripts/bootstrap.sh <benchmark> <engine> [--no-build]      (benchmark: tpch)
+#   scripts/bootstrap.sh <benchmark> <engine> [--no-build]      (benchmark: a directory under workloads/)
+#
+# The data comes from workloads/<benchmark>/workload.yaml (`data:`): the files <table>.tbl (or <table>.csv with a header,
+# `format: csv`) of every table of schema.sql, in ACCEL_DATASET_DIR when that holds them, else made by the workload's
+# `generator`. They are loaded in schema order with the engine's own binary (backends/duckdb/host.sh load).
 #
 # Environment (all optional):
 #   ACCEL_DATA_DIR          where databases and .tbl files go (default: <repo>/.data)
 #   ACCEL_DUCKDB_ROOT       the capture fork checkout (default: ../duckdb-dbcapture; cloned and built when missing)
 #   ACCEL_CAPTURE_FORK_URL  where to clone it from (default: git@github.com:akhileshvb/accelerator-codegen-duckdb)
 #   ACCEL_BUILD_JOBS        parallel build jobs (default: all cores)
-#   TPCH_SF                 TPC-H scale factor of the iteration database (default: 1)
+#   ACCEL_DATASET_DIR       your data files (default: <ACCEL_DATA_DIR>/<benchmark>_sf<scale>_tbl, made by the generator)
+#   ACCEL_SCALE             scale passed to the workload's generator (default: 1)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,15 +23,12 @@ BUILD=1
 [[ "${3:-}" != "--no-build" ]] || BUILD=0
 [[ -n "${BENCH}" && -n "${ENGINE}" && -f "${ROOT}/backends/${ENGINE}/host.sh" ]] ||
   { echo "usage: scripts/bootstrap.sh <benchmark> <engine> [--no-build]   (engines: $(ls "${ROOT}/backends" | xargs))" >&2; exit 2; }
-[[ "${BENCH}" == tpch ]] || { echo "bootstrap: only tpch is supported (workloads/${BENCH} has no data generator)" >&2; exit 2; }
+[[ -f "${ROOT}/workloads/${BENCH}/workload.yaml" ]] || { echo "bootstrap: no workloads/${BENCH}/workload.yaml" >&2; exit 2; }
 
 DATA="${ACCEL_DATA_DIR:-${ROOT}/.data}"
 FORK="${ACCEL_DUCKDB_ROOT:-${ROOT}/../duckdb-dbcapture}"
 FORK_URL="${ACCEL_CAPTURE_FORK_URL:-git@github.com:akhileshvb/accelerator-codegen-duckdb}"
-SF="${TPCH_SF:-1}"
-TBL_DIR="${DATA}/tpch_sf${SF}_tbl"
-SF_DB="${DATA}/tpch_sf${SF}.duckdb"
-TEST_DB="${DATA}/tpch_test.duckdb"
+SF="${ACCEL_SCALE:-1}"
 VENV="${ROOT}/pipeline/orchestrator/.venv"
 mkdir -p "${DATA}"
 FORK="$(mkdir -p "$(dirname "${FORK}")" && cd "$(dirname "${FORK}")" && pwd)/$(basename "${FORK}")"
@@ -73,20 +75,60 @@ if [[ ! -x "${CLI}" ]]; then
 fi
 echo "ok: ${CLI}"
 
-step "TPC-H SF${SF} database and .tbl files"
-DUCKDB_BIN="${CLI}" DEST="${SF_DB}" SF="${SF}" "${ROOT}/scripts/setup_tpch_sf1_db.sh"
+# what workload.yaml says about the data: shell assignments from its `datasets:` and `data:`
+eval "$("${VENV}/bin/python" - "${ROOT}/workloads/${BENCH}/workload.yaml" "${BENCH}" <<'PY'
+import shlex, sys, yaml
+spec = yaml.safe_load(open(sys.argv[1])); bench = sys.argv[2].upper()
+envs = {"iteration": f"ACCEL_{bench}_DB", "test": f"ACCEL_{bench}_TEST_DB", **(spec.get("datasets") or {})}
+data = spec.get("data") or {}
+for name, value in (("DB_ENV", envs["iteration"]), ("TEST_ENV", envs["test"]), ("DATA_FORMAT", data.get("format", "tbl")),
+                    ("GENERATOR", data.get("generator", ""))):
+    print(f"{name}={shlex.quote(str(value))}")
+PY
+)"
+SF_DB="${DATA}/${BENCH}_sf${SF}.duckdb"
+TEST_DB="${DATA}/${BENCH}_test.duckdb"
+TBL_DIR="${ACCEL_DATASET_DIR:-${DATA}/${BENCH}_sf${SF}_tbl}"
+export DUCKDB_BIN="${CLI}"
+
+step "${BENCH} data files (${DATA_FORMAT}) in ${TBL_DIR}"
+tables="$(grep -oiE 'create table +[a-z_0-9]+' "${ROOT}/workloads/${BENCH}/schema.sql" | awk '{print $3}')"
 if [[ ! -f "${TBL_DIR}/.done" ]]; then
-  mkdir -p "${TBL_DIR}"
-  for table in region nation customer supplier part partsupp orders lineitem; do
-    # dbgen's format: '|'-separated, a trailing '|' on every row
-    echo "COPY (SELECT *, '' AS trailing FROM ${table}) TO '${TBL_DIR}/${table}.tbl' (DELIMITER '|', HEADER false, QUOTE '', ESCAPE '');"
-  done | "${CLI}" -readonly "${SF_DB}"
-  touch "${TBL_DIR}/.done"
+  if [[ -n "${GENERATOR}" && -z "${ACCEL_DATASET_DIR:-}" ]]; then
+    gen="${GENERATOR//\{dir\}/${TBL_DIR}}"
+    (cd "${ROOT}" && eval "${gen//\{scale\}/${SF}}")
+  fi
+  for table in ${tables}; do
+    if [[ "${DATA_FORMAT}" == csv && -f "${TBL_DIR}/${table}.csv" && ! -f "${TBL_DIR}/${table}.tbl" ]]; then
+      echo "COPY (SELECT *, '' AS trailing FROM read_csv('${TBL_DIR}/${table}.csv', header=true, all_varchar=true)) TO '${TBL_DIR}/${table}.tbl' (DELIMITER '|', HEADER false, QUOTE '', ESCAPE '');" | "${CLI}"
+    fi
+    [[ -f "${TBL_DIR}/${table}.tbl" ]] || { echo "missing ${TBL_DIR}/${table}.tbl: put one file per table of workloads/${BENCH}/schema.sql there (ACCEL_DATASET_DIR), or give the workload a data.generator" >&2; exit 1; }
+  done
+  [[ -n "${ACCEL_DATASET_DIR:-}" ]] || touch "${TBL_DIR}/.done"
 fi
 echo "ok: ${TBL_DIR}"
 
+step "${BENCH} iteration database ${SF_DB}"
+if [[ ! -f "${SF_DB}" ]]; then
+  load_state="${DATA}/load-state-${BENCH}"
+  rm -rf "${load_state}"
+  constraints=""
+  [[ ! -f "${ROOT}/workloads/${BENCH}/schema_constraints.sql" ]] || constraints="${ROOT}/workloads/${BENCH}/schema_constraints.sql"
+  (
+    export ACCEL_ENGINE_INSTANCE=bootstrap-load ACCEL_ENGINE_STATE_DIR="${load_state}" ACCEL_DUCKDB_ROOT="${FORK}" ACCEL_DATASET_DIR="${TBL_DIR}"
+    "${ROOT}/backends/duckdb/host.sh" up
+    "${ROOT}/backends/duckdb/host.sh" load "${ROOT}/workloads/${BENCH}/schema.sql" ${constraints:+"${constraints}"}
+    cp "${load_state}/engine.duckdb" "${SF_DB}.tmp" && mv "${SF_DB}.tmp" "${SF_DB}"
+    "${ROOT}/backends/duckdb/host.sh" down
+  )
+fi
+echo "ok: ${SF_DB}"
+
 step "test database"
-DUCKDB_BIN="${CLI}" TPCH_SOURCE_DB="${SF_DB}" TPCH_TEST_DB="${TEST_DB}" "${ROOT}/scripts/setup_tpch_test_db.sh"
+if [[ ! -f "${TEST_DB}" ]]; then
+  "${VENV}/bin/python" "${ROOT}/scripts/make_test_db.py" "${BENCH}" "${TEST_DB}" --source "${SF_DB}"
+fi
+echo "ok: ${TEST_DB}"
 
 if [[ ${BUILD} == 1 ]]; then
   step "build for ${ENGINE}"
@@ -97,10 +139,10 @@ if [[ ${BUILD} == 1 ]]; then
   "${ROOT}/backends/${ENGINE}/host.sh" down
 fi
 
-step "done: put this in .env (then: accel check tpch_q3_aux --engine ${ENGINE})"
+step "done: put this in .env (then: accel check ${BENCH}_q<N>_aux --engine ${ENGINE})"
 cat <<ENV | tee "${DATA}/env.sh"
 ACCEL_DUCKDB_ROOT=${FORK}
-ACCEL_TPCH_DB=${SF_DB}
-ACCEL_TPCH_TEST_DB=${TEST_DB}
+${DB_ENV}=${SF_DB}
+${TEST_ENV}=${TEST_DB}
 ACCEL_DATASET_DIR=${TBL_DIR}
 ENV

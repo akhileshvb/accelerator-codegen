@@ -1,2 +1,0 @@
-benchmark_name: tpch
-engines: [duckdb, postgres]

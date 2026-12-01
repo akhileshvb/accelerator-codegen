@@ -58,8 +58,8 @@ def inputs(ctx: VerusContext) -> list[str]:
     for what, path in (("query SQL ($n parameters)", ctx.query_sql), ("schema", ctx.schema_sql),
                        ("test database", ctx.test_db), ("bench database", ctx.bench_db)):
         if not path or not Path(path).exists():
-            problems.append(f"{what}: {path or '(unset)'} not found (the benchmark pack's datasets are set by environment "
-                            f"variables: pipeline/config/default.yaml `datasets:`)")
+            problems.append(f"{what}: {path or '(unset)'} not found (the workload's databases are set by the environment "
+                            f"variables its workload.yaml names under `datasets:`, default ACCEL_<BENCH>_DB / ACCEL_<BENCH>_TEST_DB)")
     if not host_script(ctx.root, ctx.engine).is_file():
         problems.append(f"engine {ctx.engine}: no backends/{ctx.engine}/host.sh")
     if not problems and (why := check_query(ctx)):

@@ -7,7 +7,7 @@
 //   test_postgres_verus_kit snapshots    <accel_id> <spec_dir> <query_sql_file> [writes=200] [readers=4] [seed=1] [rr|rc]
 //                                        [commit|abort|rebuild|truncate|drop|kill|workerkill]
 //
-// <query_sql_file>: the query with $n parameters (workloads/<bench>/q<N>.sql).  Each run works on a copy of the connection's database (CREATE DATABASE ... TEMPLATE), dropped at the
+// <query_sql_file>: the query with $n parameters (workloads/<bench>/queries/q<N>.sql).  Each run works on a copy of the connection's database (CREATE DATABASE ... TEMPLATE), dropped at the
 // end: the spec's setup.sql and transactions change data.  The spec is DuckDB SQL (eval/harness/suite.hpp):
 // `SELECT * REPLACE (e AS c) FROM t` and `range(n)` are rewritten for Postgres.
 // differential: after the build and after every committed transaction, the accelerator

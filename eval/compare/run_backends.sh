@@ -105,7 +105,7 @@ meta() {  # what this ran on
     docker ps --format '{{.Names}} {{.Image}} {{.Ports}}' 2>/dev/null
   } > "$d/meta.txt"
   git diff HEAD > "$d/code.diff"
-  cp eval/compare/{gen_tpch_params.py,run_compare.py,run_sql_backend.py,rf_intervals.py,aux_compare.cpp} "$d/" 2>/dev/null
+  cp eval/harness/gen_params.py workloads/tpch/workload.yaml eval/compare/{run_compare.py,run_sql_backend.py,rf_intervals.py,aux_compare.cpp} "$d/" 2>/dev/null
   ps -eo pid,user,%cpu,%mem,etime,comm --sort=-%cpu | head -25 > "$d/top_processes.txt"
 }
 

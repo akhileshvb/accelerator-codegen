@@ -36,7 +36,7 @@ Helper headers and extra sources go next to them. Every binary answers `--help` 
 
 One source per kind, for every benchmark: a target named for a benchmark is that source built with the benchmark name as a compile definition (`harness.cmake` loops over the benchmarks under `workloads/` or the `accelerators/*/q*/{{engine_name}}/aux/finalize.cpp` it globs). Each takes the **query number** (and, through the target name, the benchmark) as an argument and finds everything else itself:
 
-- query SQL: `workloads/<bench>/q<N>.sql` (parameters as `$n`); schema: `workloads/<bench>/schema.sql`; seeded parameter instances: `workloads/<bench>/instances/`;
+- query SQL: `workloads/<bench>/queries/q<N>.sql` (parameters as `$n`, their domains in `workloads/<bench>/workload.yaml`); schema: `workloads/<bench>/schema.sql`; the query at its reference binding: `accelerators/<bench>/q<N>/reference.sql`;
 - the accelerator: the **registration** role of `backends/{{engine_name}}/api/README.md` (look the query up in the registry by benchmark name and query number; the queries register themselves from `accelerators/<bench>/q<N>/{{engine_name}}/`);
 - parameters and writes: the query's frozen test suite `accelerators/<bench>/q<N>/tests/workload/` (`params.sql` tuples, `domain.yaml` for fresh draws with `ACCEL_BENCH_ARG_SEED`, `txns/` and `write_mix.yaml`; format in `pipeline/prompts/shared/test_suite.md`). Fresh draws every run, never pinned values;
 - database: the connection the `env` file of `host.sh up` gives, or the `<bench>_test_db` fixture's file for the module test.
