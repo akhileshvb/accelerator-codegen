@@ -1,8 +1,7 @@
 {
   "rebuild_on_write": {
-    "about": "implementation rebuilds the state on every write; quick_check at the exit batch refuses it (the differential sees reads fall back to SQL; the fidelity check behind it is unit-tested in test_write_cost)",
+    "about": "implementation rebuilds the state on every write; quick_check at the exit batch refuses it (DuckDB: the differential sees reads fall back to SQL; Postgres: the write-cost check sees every write rebuild; the check is unit-tested in test_write_cost)",
     "expect": [
-      "gate complete: quick_check \\(gate\\) status=fail.*differential failed",
       "\\[repair\\] code failure in gate:quick_check; round 1"
     ],
     "escaped": "=== stage: optimization ==="
