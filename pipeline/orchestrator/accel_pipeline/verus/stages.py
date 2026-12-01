@@ -1344,7 +1344,9 @@ def _optimization(r: Run) -> None:
                  best_verify_seconds=b.get("verify_seconds") or 1.0, structural_moves=0, attempt=0,
                  best_bench=b1, baseline_bench=b1, history=[])
         prof = actions.profile(ctx)
-        st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else ["read path", "maintenance"]
+        if not prof.get("ok"):  # no profile: nothing named to cover; the read and maintenance axes still are
+            r.note("profile failed (exploring by axis only): " + _brief({k: v for k, v in prof.items() if isinstance(v, dict)}, 400))
+        st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else []
         o["profile"] = prof
         r.state.opt = o
         o["stop"] = asdict(st)
