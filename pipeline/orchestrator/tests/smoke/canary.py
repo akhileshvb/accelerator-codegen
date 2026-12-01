@@ -18,6 +18,7 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -52,19 +53,26 @@ def api_key() -> str:
 
 
 def run_to_end(proc: subprocess.Popen, log: Path, timeout: float) -> int:
-    """Wait for the run, echoing its stage lines."""
+    """Wait for the run, echoing its stage lines. Stopping the canary (Ctrl-C, SIGTERM) stops the run with it: a run
+    in its own session would otherwise outlive the canary."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     deadline, seen = time.monotonic() + timeout, 0
-    while proc.poll() is None:
-        if time.monotonic() > deadline:
-            smoke.stop(proc)
-            print("[canary] timed out", flush=True)
-            return 124
-        lines = log.read_text(errors="replace").splitlines()
-        for line in lines[seen:]:
-            if line.startswith(("=== stage", "=== verus stage")) or "gate complete" in line or line.startswith(("pipeline ", "verus pipeline")):
-                print(line[:200], flush=True)
-        seen = len(lines)
-        time.sleep(10)
+    try:
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                smoke.stop(proc)
+                print("[canary] timed out", flush=True)
+                return 124
+            lines = log.read_text(errors="replace").splitlines()
+            for line in lines[seen:]:
+                if line.startswith(("=== stage", "=== verus stage")) or "gate complete" in line or line.startswith(("pipeline ", "verus pipeline")):
+                    print(line[:200], flush=True)
+            seen = len(lines)
+            time.sleep(10)
+    except (KeyboardInterrupt, SystemExit):
+        smoke.stop(proc)
+        print("[canary] stopped; the run was stopped with it", flush=True)
+        raise
     return proc.returncode
 
 
