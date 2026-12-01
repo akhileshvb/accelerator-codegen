@@ -140,6 +140,7 @@ class Run:
     dry_run: bool
     tests_settled: threading.Event = field(default_factory=threading.Event)  # the tests stage finished or failed
     tests_delta_settled: threading.Event = field(default_factory=threading.Event)  # the design-targeted tests were added, or not
+    opt_deadline: float = 0.0  # epoch seconds: the optimization stage's budget ends (0: not optimizing)
 
     @contextlib.contextmanager
     def timed(self, key: str):
@@ -1214,10 +1215,21 @@ def _hotspots(ctx: VerusContext, prof: dict[str, Any]) -> list[str]:
     return sorted((n for n, s in agg.items() if s >= share), key=lambda n: -agg[n])
 
 
+def _budget_left(r: Run) -> float | None:
+    """Seconds left of the optimization stage's budget (None outside the stage): every measurement and agent turn
+    is bounded by it, not only the loop between attempts."""
+    return r.opt_deadline - time.time() if r.opt_deadline else None
+
+
 def _full_bench(r: Run, tag: str, runner: Path | None = None, draw: Draw | None = None) -> tuple[float, dict[str, Any]]:
     """`draw`: random parameter tuples shared with other benches of one decision; None: a fresh draw."""
     mixes = [float(x) for x in r.ctx.setting("optimization.bench.write_mix_choices", [0.01, 0.05, 0.1])]
-    b = actions.bench(r.ctx, mixes, tag=tag, runner=runner, draw=draw)
+    left = _budget_left(r)
+    if left is not None and left < 60:
+        return 0.0, {"ok": False, "error": "the optimization stage's budget is spent"}
+    default = float(r.ctx.setting("bench_timeout_sec", 1200))
+    b = actions.bench(r.ctx, mixes, tag=tag, runner=runner, draw=draw,
+                      timeout=default if left is None else min(default, left))
     if not b["ok"]:
         return 0.0, b
     return actions.score(b, r.ctx), b
@@ -1325,35 +1337,65 @@ def optimization(r: Run) -> None:
         _optimization(r)
 
 
+class _BackgroundProfile:
+    """The profile of the best kernel, taken while the worker attempts (it starts with a state build, minutes on a big
+    dataset, and nothing in an attempt waits for it): `start` it, `collect` it into the stop state and the run state
+    when it is done."""
+
+    def __init__(self, r: Run, st: StopState, o: dict[str, Any]) -> None:
+        self.r, self.st, self.o = r, st, o
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.future = None
+
+    def start(self) -> None:
+        if self.future is None:
+            self.future = self.pool.submit(actions.profile, self.r.ctx, _best_runner_frozen(self.r.ctx))
+
+    def collect(self, wait: bool = False) -> None:
+        if self.future is None or not (wait or self.future.done()):
+            return
+        prof, self.future = self.future.result(), None
+        if prof.get("ok"):
+            self.st.hotspots = _hotspots(self.r.ctx, prof)
+            self.o["profile"] = prof
+            self.r.note(f"profiled the steady state: hotspots {self.st.hotspots}")
+        else:  # no profile: nothing named to cover; the read and maintenance axes still are
+            self.r.note("profile failed (exploring by axis only): " + _brief({k: v for k, v in prof.items() if isinstance(v, dict)}, 400))
+        self.o["stop"] = asdict(self.st)
+        self.r.state.save(self.r.ctx)
+
+    def finish(self) -> None:
+        self.collect(wait=True)
+        self.pool.shutdown()
+
+
 def _optimization(r: Run) -> None:
     ctx = r.ctx
     opt = ctx.setting("optimization", {}) or {}
     cfg = StopConfig.from_settings(opt)
     o = r.state.opt
     st = StopState(**o["stop"]) if o.get("stop") else StopState()
+    r.opt_deadline = st.started_at + cfg.stage_budget_sec
     if not o.get("best_snapshot"):
         snapshot_kernel(ctx, "best")
         b = actions.build_runner(ctx)
         if not b["ok"]:
             raise PipelineStop("optimization: the accepted kernel no longer builds: " + _brief(b, 3000))
-        base_draw = new_draw(r.ctx, "baseline")  # both baselines on one fresh draw
-        s1, b1 = _full_bench(r, "baseline_1", draw=base_draw)
-        s2, _ = _full_bench(r, "baseline_2", draw=base_draw)
-        if not s1 or not s2:
-            raise PipelineStop("optimization: the baseline bench failed: " + _brief(b1, 3000))
+        # the starting point: the cost check's measurement of this very kernel when there is one (a bench of its
+        # own is a whole state build, 17 minutes on a big dataset); else one bench
+        b1 = actions.cost_check_baseline(ctx)
+        if b1 is None:
+            s1, b1 = _full_bench(r, "baseline", draw=new_draw(r.ctx, "baseline"))
+            if not s1:
+                raise PipelineStop("optimization: the baseline bench failed: " + _brief(b1, 3000))
         actions.freeze_runner(ctx, "best")
-        o.update(best_snapshot="best", best_score=(s1 + s2) / 2, noise_pct=abs(s1 - s2) / ((s1 + s2) / 2) * 100,
+        o.update(best_snapshot="best", best_score=actions.score(b1, ctx), noise_pct=float(opt.get("noise_pct_default", 5.0)),
                  best_verify_seconds=b.get("verify_seconds") or 1.0, structural_moves=0, attempt=0,
-                 best_bench=b1, baseline_bench=b1, history=[])
-        prof = actions.profile(ctx)
-        if not prof.get("ok"):  # no profile: nothing named to cover; the read and maintenance axes still are
-            r.note("profile failed (exploring by axis only): " + _brief({k: v for k, v in prof.items() if isinstance(v, dict)}, 400))
-        st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else []
-        o["profile"] = prof
+                 best_bench=b1, baseline_bench=b1, history=[], profile={})
         r.state.opt = o
         o["stop"] = asdict(st)
         r.state.save(ctx)
-        r.note(f"baseline score {o['best_score']:.3f} (noise {o['noise_pct']:.1f}%), hotspots {st.hotspots}")
+        r.note(f"baseline score {o['best_score']:.3f} ({b1.get('source', 'bench')}); profiling alongside the first attempt")
     else:  # resuming
         if kernel_differs(ctx, "best"):
             # an interrupted attempt left a kernel: judge it (no fix rounds) rather than drop it
@@ -1373,19 +1415,14 @@ def _optimization(r: Run) -> None:
             shutil.rmtree(snap, ignore_errors=True)
         restore_kernel(ctx, "best")
         _best_runner(r)
-    if "reads" not in (o.get("profile") or {}):  # a profile from before the per-axis steady-state one
-        b = actions.build_runner(ctx)
-        prof = actions.profile(ctx) if b["ok"] else {"ok": False}
-        if prof.get("ok"):
-            st.hotspots = _hotspots(ctx, prof)
-            o["profile"] = prof
-            o["stop"] = asdict(st)
-            r.state.save(ctx)
-            r.note(f"re-profiled the steady state: hotspots {st.hotspots}")
+    profiler = _BackgroundProfile(r, st, o)
+    if "reads" not in (o.get("profile") or {}):
+        profiler.start()
     # paired benches cancel the machine's drift: the bar is the configured minimum
     threshold = float(opt.get("min_improvement_pct", 2.0))
     message = ""
     while True:
+        profiler.collect()
         stop, why = should_stop(st, cfg)
         if stop:
             r.note(f"optimization stops: {why}")
@@ -1395,7 +1432,8 @@ def _optimization(r: Run) -> None:
         mixes = random.Random(n).sample(opt.get("bench", {}).get("write_mix_choices", [0.01, 0.05, 0.1]),
                                         int(opt.get("bench", {}).get("write_mix_count", 2)))
         res = r.agent("verus_opt_worker", "05_opt_worker.md", "Make one measured improvement (one attempt).",
-                      _opt_extra(r, st, o, message, mixes), timeout_sec=int(opt.get("attempt_timeout_sec", 2700)),
+                      _opt_extra(r, st, o, message, mixes),
+                      timeout_sec=int(min(opt.get("attempt_timeout_sec", 2700), max(_budget_left(r) or 0, 60))),
                       tolerate_timeout=True)
         report = json_block(res.final_text) or {}
         message = ""
@@ -1434,13 +1472,11 @@ def _optimization(r: Run) -> None:
         o.setdefault("history", []).append({"attempt": n, "target": target, "axis": axis, "outcome": outcome,
                                             "gain_pct": round(gain, 2), "summary": str(report.get("summary", ""))[:400]})
         if accepted:
-            prof = actions.profile(ctx)
-            if prof.get("ok"):
-                st.hotspots = _hotspots(ctx, prof)
-                o["profile"] = prof
+            profiler.start()
         o["stop"] = asdict(st)
         r.state.save(ctx)
         r.note(f"attempt {n} ({target}, {axis}): {outcome}")
+    profiler.finish()
     # leave the best kernel in place and built
     restore_kernel(ctx, "best")
     if (ctx.ws / "inputs" / "q.inputs").read_text() != (ctx.ws / "frozen" / "q.inputs").read_text():
@@ -1461,7 +1497,7 @@ def _opt_extra(r: Run, st: StopState, o: dict[str, Any], message: str, mixes: li
         "noise_pct": f"{o.get('noise_pct', 0):.1f}",
         "history": "| # | target | axis | outcome | gain % |\n|---|---|---|---|---|\n" + "\n".join(lines)
         if lines else "(no attempts yet)",
-        "profile": _brief(o.get("profile") or {"note": "no profile yet"}, 8000),
+        "profile": _brief(o.get("profile") or {"note": "no profile yet: it is taken while you work (verus_profile gives one now)"}, 8000),
         "owed": "\n".join(f"- {x}" for x in uncovered(st, cfg)) or "- nothing: you may stop when gains run out",
         "weakest": weakest_point(o.get("best_bench") or {}),
         "message": message or "(none)",
@@ -1484,6 +1520,8 @@ def _try_candidate(r: Run, o: dict[str, Any], threshold: float, structural: bool
             r.state.frozen = frozen_before
         return f"rejected: {why}", 0.0
 
+    if (left := _budget_left(r)) is not None and left < 60:
+        return reject("the stage budget is spent")
     if inputs_changed:
         if int(o.get("structural_moves", 0)) >= int(ctx.setting("optimization.max_structural_moves", 2)):
             return reject("no structural moves left (inputs/q.inputs may not change)")

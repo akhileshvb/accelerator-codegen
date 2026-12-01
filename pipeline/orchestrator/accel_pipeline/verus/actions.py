@@ -881,13 +881,16 @@ def bench_size(ctx: VerusContext, mixes: list[float]) -> tuple[int, int]:
         with file_lock(bench_lock(ctx)):  # the copy too: no pipeline waits holding a 300 MB copy
             db = db_copy(ctx, "bench", "size_probe")
             t0 = time.monotonic()
+            build_s = float(ctx.setting("cost_check.build_timeout_sec", 1200))  # the probe builds the state first
             r = _runner(ctx, ["bench", str(db), ctx.accel_id, str(tests_dir(ctx)), "1", str(mixes[0]), "10"],
-                        timeout=900)
+                        timeout=build_s + 900)
             wall = time.monotonic() - t0
     finally:
         drop_db(db)
     if r.get("exit") != 0 or "error" in r:
-        return reps, ops  # the probe failed: the configured size, not cached (the next bench re-probes)
+        # the probe failed: the configured size, kept for the run (a re-probe is a whole state build per bench)
+        cache.write_text(json.dumps({"reps": reps, "ops": ops, "probe_failed": str(r.get("error", ""))[:300]}))
+        return reps, ops
     build = float(r.get("build_ms") or 0) / 1000.0
     per_op = max(wall - build, 0.05) / 10.0
     projected = reps * len(mixes) * ops * per_op
@@ -964,6 +967,23 @@ def cost_check(ctx: VerusContext) -> dict[str, Any]:
     return res
 
 
+def cost_check_baseline(ctx: VerusContext) -> dict[str, Any] | None:
+    """The kernel's gate measurement (the cost check on the iteration dataset) as a bench result, when it is of
+    the kernel now in the workspace (not older than its sources): the optimization's starting point costs nothing
+    then, where a bench of its own is a whole state build."""
+    path = ctx.art / "gates" / "cost_check.json"
+    try:
+        cost = json.loads(path.read_text(encoding="utf-8"))
+        newest = max(p.stat().st_mtime for p in (ctx.ws / "crate" / "src").glob("*.rs"))
+        fresh = path.stat().st_mtime >= newest
+    except (OSError, ValueError):
+        return None
+    if not (cost.get("ok") and fresh and cost.get("read_speedup") and cost.get("mix_speedup")):
+        return None
+    return {"ok": True, "read_speedup": cost["read_speedup"], "source": "cost_check",
+            "mixes": [{"write_fraction": cost["write_mix"], "speedup": cost["mix_speedup"]}]}
+
+
 def bench(ctx: VerusContext, mixes: list[float], *, store: str = "verus_global", tag: str = "bench",
           reps: int | None = None, ops: int | None = None, runner: Path | None = None,
           timeout: float | None = None, draw: Draw | None = None) -> dict[str, Any]:
@@ -1006,41 +1026,45 @@ def score(result: dict[str, Any], ctx: VerusContext) -> float:
     return read ** wr * write ** ww
 
 
-def profile(ctx: VerusContext, mixes: list[float] | None = None) -> dict[str, Any]:
+def profile(ctx: VerusContext, runner: Path | None = None) -> dict[str, Any]:
     """perf profiles of the steady state, one per axis of the score: `reads`
     (accelerated queries) and `maintenance` (writes applied through the
     accelerator). The build is a one-time cost and is not sampled: perf starts
-    paused and the runner enables it after the build."""
+    paused and the runner enables it after the build.  `runner`: a frozen runner (default: the current one)."""
     out: dict[str, Any] = {"ok": True, "note": "steady state only (build excluded); shares are per axis"}
     draw = new_draw(ctx, "profile")  # one fresh random draw for both axes
     out.update(draw_summary(draw))
     phases = {"reads": ("reads", "3", "0", int(ctx.setting("optimization.profile_read_reps", 300))),
               "maintenance": ("writes", "1", "1.0", int(ctx.setting("optimization.profile_write_ops", 300)))}
-    for axis, (phase, reps, mix, n) in phases.items():
-        if phase == "reads":
-            reps, ops = str(n), "1"
-        else:
-            ops = str(n)
-        r = _profile_phase(ctx, axis, phase, reps, mix, ops, draw)
-        if axis == "maintenance" and r.get("ok"):
-            r.update(_write_overhead(ctx, draw=draw))
-        out[axis] = r
-        if not r.get("ok"):
-            out["ok"] = False
+
+    def one(axis: str) -> dict[str, Any]:
+        phase, reps, mix, n = phases[axis]
+        reps, ops = (str(n), "1") if phase == "reads" else (reps, str(n))
+        return _profile_phase(ctx, axis, phase, reps, mix, ops, draw, runner)
+
+    # the axes and the write-overhead run are independent and each starts with a state build: together, so the
+    # profile costs one build's time, not three; profiles name hotspots, which contention does not move
+    with file_lock(bench_lock(ctx)), ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {axis: pool.submit(one, axis) for axis in phases}
+        overhead = pool.submit(_write_overhead, ctx, draw=draw, runner=runner)
+        for axis, fut in futures.items():
+            out[axis] = fut.result()
+        if out["maintenance"].get("ok"):
+            out["maintenance"].update(overhead.result())
+    out["ok"] = all(out[axis].get("ok") for axis in phases)
     return out
 
 
-def _write_overhead(ctx: VerusContext, ops: int = 50, draw: Draw | None = None) -> dict[str, Any]:
+def _write_overhead(ctx: VerusContext, ops: int = 50, draw: Draw | None = None, runner: Path | None = None) -> dict[str, Any]:
     """What the accelerator adds per write: the same writes plain vs applied
     through it (the engine executing the write itself is in both)."""
     db = db_copy(ctx, "bench", "profile_overhead")
     try:
-        with file_lock(bench_lock(ctx)):
-            exe, extra = runner_exe(ctx)
-            p = _run([exe, "bench", str(db), ctx.accel_id, str(tests_dir(ctx)), "1", "1.0", str(ops)],
-                     env=runner_env(ctx, ACCEL_AUX_STORE="verus_global", VERUS_KIT_BENCH_PHASE="writes",
-                                    **draw_env(draw, "replace"), **extra),
-                     timeout=3600)
+        exe, extra = runner_exe(ctx, runner)
+        p = _run([exe, "bench", str(db), ctx.accel_id, str(tests_dir(ctx)), "1", "1.0", str(ops)],
+                 env=runner_env(ctx, ACCEL_AUX_STORE="verus_global", VERUS_KIT_BENCH_PHASE="writes",
+                                **draw_env(draw, "replace"), **extra),
+                 timeout=3600)
     finally:
         drop_db(db)
     try:
@@ -1055,7 +1079,7 @@ def _write_overhead(ctx: VerusContext, ops: int = 50, draw: Draw | None = None) 
 
 
 def _profile_phase(ctx: VerusContext, axis: str, phase: str, reps: str, mix: str, ops: str,
-                   draw: Draw | None = None) -> dict[str, Any]:
+                   draw: Draw | None = None, runner: Path | None = None) -> dict[str, Any]:
     db = db_copy(ctx, "bench", f"profile_{axis}")
     run_dir = Path(ctx.run_dir)
     data = run_dir / f"perf_{axis}.data"
@@ -1063,14 +1087,13 @@ def _profile_phase(ctx: VerusContext, axis: str, phase: str, reps: str, mix: str
     for f in (ctl, ack):
         f.unlink(missing_ok=True)
         os.mkfifo(f)
-    exe, extra = runner_exe(ctx)
+    exe, extra = runner_exe(ctx, runner)
     args = [exe, "bench", str(db), ctx.accel_id, str(tests_dir(ctx)), reps, mix, ops]
     env = runner_env(ctx, ACCEL_AUX_STORE="verus_global", VERUS_KIT_ACCEL_ONLY="1", VERUS_KIT_BENCH_PHASE=phase,
                      VERUS_KIT_PERF_CTL=str(ctl), VERUS_KIT_PERF_ACK=str(ack), **draw_env(draw, "replace"), **extra)
     try:
-        with file_lock(bench_lock(ctx)):
-            rec = _run(["perf", "record", "-F", "1999", "-g", "-D", "-1", "--control", f"fifo:{ctl},{ack}",
-                        "-o", str(data), "--", *args], env=env, timeout=3600)
+        rec = _run(["perf", "record", "-F", "1999", "-g", "-D", "-1", "--control", f"fifo:{ctl},{ack}",
+                    "-o", str(data), "--", *args], env=env, timeout=3600)
     finally:
         drop_db(db)
         for f in (ctl, ack):

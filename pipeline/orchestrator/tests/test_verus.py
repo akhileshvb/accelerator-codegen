@@ -614,6 +614,7 @@ def test_paired_bench_shares_one_draw_and_new_decisions_differ(tmp_path, monkeyp
 
     r = R()
     r.ctx = ctx
+    r.opt_deadline = 0.0
     first = stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 0.0)
     second = stages._paired_bench(r, "attempt_2", "best", "cand", 2.0, 0.0)
     seeds1 = {s for t, _, s in seen if t.startswith("attempt_1")}
@@ -638,6 +639,7 @@ def _paired(tmp_path, monkeypatch, cand_speedups):
     monkeypatch.setattr(stages.actions, "bench", fake_bench)
     r = type("R", (), {})()
     r.ctx = ctx
+    r.opt_deadline = 0.0
     return stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 1.0), benched
 
 
@@ -654,6 +656,65 @@ def test_two_clear_wins_accept_without_the_third_round(tmp_path, monkeypatch):
 def test_a_close_call_runs_every_round(tmp_path, monkeypatch):
     pb, benched = _paired(tmp_path, monkeypatch, [1.03, 1.2, 1.03])
     assert pb["early"] == "" and pb["rounds"] == 3 and len(benched) == 3
+
+
+def test_a_spent_stage_budget_stops_measuring_and_bounds_the_bench_timeout(tmp_path, monkeypatch):
+    from accel_pipeline.verus import stages
+
+    ctx = _pctx(tmp_path)
+    seen = []
+    monkeypatch.setattr(stages.actions, "bench", lambda c, mixes, **kw: seen.append(kw["timeout"]) or {"ok": True, "read_speedup": 2.0, "mixes": []})
+    r = type("R", (), {})()
+    r.ctx = ctx
+    r.opt_deadline = time.time() + 300
+    score, _ = stages._full_bench(r, "x")
+    assert score and 250 < seen[0] <= 300  # the stage's remaining time caps the configured 1200 s
+    r.opt_deadline = time.time() - 1
+    assert stages._full_bench(r, "y") == (0.0, {"ok": False, "error": "the optimization stage's budget is spent"}) and len(seen) == 1
+
+
+def test_the_optimization_starts_from_the_cost_checks_measurement_of_this_kernel(tmp_path):
+    ctx = _ctx(tmp_path)
+    (Path(ctx.workspace) / "crate" / "src" / "kernel.rs").write_text("")
+    gates = ctx.art / "gates"
+    gates.mkdir(parents=True)
+    (gates / "cost_check.json").write_text(json.dumps(
+        {"ok": True, "read_speedup": 91.7, "write_mix": 0.05, "mix_speedup": 1.74}))
+    base = actions.cost_check_baseline(ctx)
+    assert base["read_speedup"] == 91.7 and base["mixes"] == [{"write_fraction": 0.05, "speedup": 1.74}]
+    import os
+    os.utime(Path(ctx.workspace) / "crate" / "src" / "kernel.rs", (time.time() + 60, time.time() + 60))  # edited since
+    assert actions.cost_check_baseline(ctx) is None
+    (gates / "cost_check.json").write_text(json.dumps({"ok": False}))
+    assert actions.cost_check_baseline(ctx) is None
+
+
+def test_a_failed_size_probe_is_remembered_and_the_probe_waits_for_the_state_build(tmp_path, monkeypatch):
+    ctx = _pctx(tmp_path)
+    ctx.settings = {"optimization": {"bench": {"reps": 5, "ops": 200}}, "cost_check": {"build_timeout_sec": 1200}}
+    (Path(ctx.run_dir) / "dbs").mkdir(parents=True)
+    timeouts = []
+    monkeypatch.setattr(actions, "db_copy", lambda *a, **k: Path(ctx.run_dir) / "dbs" / "p.db")
+    monkeypatch.setattr(actions, "_runner", lambda c, args, **kw: timeouts.append(kw["timeout"]) or {"exit": 124, "error": "timeout"})
+    assert actions.bench_size(ctx, [0.05]) == (5, 200) and timeouts == [2100]
+    assert actions.bench_size(ctx, [0.05]) == (5, 200) and len(timeouts) == 1  # not probed again
+
+
+def test_the_background_profile_lands_in_the_stop_state_when_done(tmp_path, monkeypatch):
+    from accel_pipeline.verus import stages
+
+    ctx = _ctx(tmp_path)
+    notes = []
+    r = type("R", (), {"ctx": ctx, "note": lambda self, m: notes.append(m), "state": stages.VerusState()})()
+    monkeypatch.setattr(stages, "_best_runner_frozen", lambda c: Path("best"))
+    monkeypatch.setattr(stages, "_hotspots", lambda c, p: ["reads:f"])
+    monkeypatch.setattr(stages.actions, "profile", lambda c, runner=None: {"ok": True, "reads": {}})
+    monkeypatch.setattr(r.state, "save", lambda c: None)
+    st, o = stages.StopState(), {}
+    bg = stages._BackgroundProfile(r, st, o)
+    bg.start()
+    bg.finish()
+    assert st.hotspots == ["reads:f"] and o["profile"]["ok"] and any("profiled" in n for n in notes)
 
 
 def test_the_weakest_axis_is_named_and_a_collapse_on_one_axis_blocks_an_accept():
