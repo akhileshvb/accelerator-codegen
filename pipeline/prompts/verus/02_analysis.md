@@ -76,7 +76,7 @@ as much as the first pass. Do the estimates for your design yourself and fix wha
 **Time budget.** A pass is about 12 minutes of wall time, and output tokens are the time: spend roughly the first 8
 minutes measuring and choosing the design, and by minute 10 write a complete first `analysis/analysis.json` and `inputs/q.inputs`. Then refine it with
 `verus_update_analysis` (an edit names only the field it changes), verify, and stop. Do not write out exploration you will not use;
-a rejected candidate needs only what the schema requires of it. A design that meets the checks beats a perfect one.
+a rejected candidate needs only what the schema requires of it. The pipeline enforces the budget: once the design is written and `verus_check_inputs` accepts it, tool results nudge you at about minute 10 and the pass is ended at about minute 15 (a revision at about 5 and 6), and the critic reviews what is there. A design that meets the checks beats a perfect one.
 
 Write `inputs/q.inputs` and `analysis/analysis.json`:
 `{"aux_state": "...", "keys": "...", "read_path": "...", "maintenance": {"<table>": "..."}, "rescans": "...", "complexity": {"state_bytes": "...", "build": "...", "write": "...", "read": "..."}, "widths": "...", "proof": "...", "final_answer_cache": null | "justification", "risks": ["..."]}`.

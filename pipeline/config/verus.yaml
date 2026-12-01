@@ -36,6 +36,12 @@ stages:
                                     # verus_kernel_advisor (models config: verus_advisor), fed back to the session
   escalation_extra_rounds: 2    # rounds added with the advice
   glue_fix_rounds: 3            # glue fix rounds (build, contract check, glue audit)
+  # An analysis pass commits by a deadline (verus/watch.py): once analysis.json exists and verus_check_inputs accepted
+  # q.inputs, tool results carry a notice after the nudge and the turn ends after the end limit, so the critic runs.
+  analysis_nudge_sec: 600
+  analysis_end_sec: 900
+  analysis_revision_nudge_sec: 270   # the revision pass (committed from its start)
+  analysis_revision_end_sec: 360
   # The proof watchdog (verus/watch.py): in a proof turn the failing-obligation count must reach a new minimum.
   proof_stall_nudge_sec: 600    # not for this long: the next verus_verify result says so
   proof_stall_escalate_sec: 1200  # not for this long: the turn ends, the advisor gets the stuck obligations

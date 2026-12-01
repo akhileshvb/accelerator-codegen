@@ -469,6 +469,41 @@ def test_the_clock_escalates_past_the_limit_and_the_verify_tool_nudges_before(tm
     assert watch.notice(ctx) == ""
 
 
+def test_an_analysis_pass_commits_once_the_design_and_accepted_inputs_exist(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    analysis = Path(ctx.workspace) / "analysis" / "analysis.json"
+    analysis.parent.mkdir(parents=True)
+    t = 10_000.0
+    turn = {"kind": "commit_turn", "ts": t}
+    assert watch.committed_minutes([turn], analysis, t + 3000) is None  # nothing written
+    analysis.write_text("{}")
+    assert watch.committed_minutes([turn], analysis, t + 3000) is None  # sql2verus has not accepted the inputs
+    ok = {"kind": "inputs_ok", "ts": t + 500}
+    assert round(watch.committed_minutes([turn, ok], analysis, t + 900)) == 15
+    assert watch.committed_minutes([turn, ok, {"kind": "end", "ts": t + 950}], analysis, t + 3000) is None
+    # the revision pass (the stage's second turn) is committed from its start, with its own, shorter limits
+    rev = {"kind": "commit_turn", "ts": t + 2000}
+    assert round(watch.committed_minutes([turn, ok, {"kind": "end", "ts": t + 1900}, rev], analysis, t + 2300)) == 5
+    assert watch.commit_thresholds(ctx, [turn]) == (600, 900) and watch.commit_thresholds(ctx, [turn, rev]) == (270, 360)
+
+
+def test_the_commit_clock_ends_the_turn_at_its_limit_and_the_tools_nudge_before(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    analysis = Path(ctx.workspace) / "analysis" / "analysis.json"
+    analysis.parent.mkdir(parents=True)
+    analysis.write_text("{}")
+    now = time.time()
+    _log(ctx, {"kind": "commit_turn", "ts": now - 700}, {"kind": "inputs_ok", "ts": now - 650})
+    assert "commit it" in watch.commit_notice(ctx)
+    clock = watch.CommitClock.__new__(watch.CommitClock)
+    clock.ctx, clock.end_sec, clock._minutes = ctx, 900, None
+    assert clock.poll() == "" and clock.idle_sec() > 600
+    _log(ctx, {"kind": "commit_turn", "ts": now - 1000}, {"kind": "inputs_ok", "ts": now - 950})
+    assert clock.poll() == "redirect" and "15-minute" in clock.redirect_report()
+    _log(ctx, {"kind": "commit_turn", "ts": now - 100}, {"kind": "inputs_ok", "ts": now - 90})
+    assert watch.commit_notice(ctx) == ""
+
+
 def test_a_focused_verify_names_its_module_and_never_counts_as_the_crate_verifying(tmp_path, monkeypatch) -> None:
     ctx = _watch_ctx(tmp_path)
     src = Path(ctx.workspace) / "crate" / "src"

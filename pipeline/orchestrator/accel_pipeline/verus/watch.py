@@ -86,7 +86,7 @@ def _records(ctx: VerusContext) -> list[dict[str, Any]]:
 def stall(records: list[dict[str, Any]], now: float) -> Stall | None:
     """The current proof turn's stall; None outside one, while it has not verified yet (nothing to measure), or
     once it verifies."""
-    turn = max((i for i, r in enumerate(records) if r["kind"] in ("turn", "end", "reset")), default=None)
+    turn = max((i for i, r in enumerate(records) if r["kind"] in ("turn", "commit_turn", "end", "reset")), default=None)
     if turn is None or records[turn]["kind"] != "turn":
         return None
     base = records[turn].get("baseline")
@@ -152,3 +152,71 @@ class ProofStallClock:
 
     def redirect_report(self) -> str:
         return stuck_text(self._last) if self._last else ""
+
+
+# ───────────── the analysis passes: commit by a deadline ─────────────
+#
+# An analysis pass has a time budget in its prompt and nothing else enforcing it: one real pass wrote a complete
+# design at minute 10 and kept refining for 23 more.  Once analysis/analysis.json exists and `verus_check_inputs` has
+# accepted inputs/q.inputs in the turn, the design is committed: the next tool results carry a notice after
+# `nudge_sec`, and the turn ends after `end_sec` so the critic runs.
+
+
+def begin_commit_turn(ctx: VerusContext) -> None:
+    _marker(ctx, "commit_turn")
+
+
+def inputs_accepted(ctx: VerusContext) -> None:
+    _marker(ctx, "inputs_ok")
+
+
+def committed_minutes(records: list[dict[str, Any]], analysis: Path, now: float) -> float | None:
+    """Minutes since the current analysis turn began, once it has committed (analysis.json written, q.inputs accepted; a
+    revision pass is committed from its start); None before that or outside such a turn."""
+    turn = max((i for i, r in enumerate(records) if r["kind"] in ("turn", "commit_turn", "end", "reset")), default=None)
+    if turn is None or records[turn]["kind"] != "commit_turn":
+        return None
+    revision = sum(r["kind"] == "commit_turn" for r in records) > 1  # it edits an accepted design: committed from the start
+    if not analysis.is_file() or not (revision or any(r["kind"] == "inputs_ok" for r in records[turn + 1:])):
+        return None
+    return (now - records[turn]["ts"]) / 60.0
+
+
+def commit_notice(ctx: VerusContext) -> str:
+    """The note appended to an analysis tool result once the design is committed and the turn is past its nudge."""
+    nudge, _ = commit_thresholds(ctx, _records(ctx))
+    minutes = committed_minutes(_records(ctx), ctx.ws / "analysis" / "analysis.json", time.time())
+    if minutes is None or minutes * 60 < nudge:
+        return ""
+    return (f"{minutes:.0f} min into this pass and the design is written and accepted by sql2verus: commit it. "
+            "Refine, by patch (verus_update_analysis), only what the critic would block (wrong, infeasible, or "
+            "non-scaling beyond ~2x its budget); the turn ends soon and the critic runs on what is there.")
+
+
+def commit_thresholds(ctx: VerusContext, records: list[dict[str, Any]]) -> tuple[float, float]:
+    """(nudge, end) seconds: the first pass's, or a revision's (a turn after the first of this stage)."""
+    turns = sum(r["kind"] == "commit_turn" for r in records)
+    prefix = "analysis" if turns <= 1 else "analysis_revision"
+    default = (600, 900) if turns <= 1 else (270, 360)
+    return (float(ctx.setting(f"stages.{prefix}_nudge_sec", default[0])),
+            float(ctx.setting(f"stages.{prefix}_end_sec", default[1])))
+
+
+class CommitClock:
+    """The supervisor's view of an analysis turn (same interface as ProofStallClock)."""
+
+    def __init__(self, ctx: VerusContext) -> None:
+        self.ctx = ctx
+        begin_commit_turn(ctx)
+        self.end_sec = commit_thresholds(ctx, _records(ctx))[1]
+        self._minutes: float | None = None
+
+    def poll(self, rollout: Path | None = None) -> str:
+        self._minutes = committed_minutes(_records(self.ctx), self.ctx.ws / "analysis" / "analysis.json", time.time())
+        return "redirect" if self._minutes is not None and self._minutes * 60 >= self.end_sec else ""
+
+    def idle_sec(self) -> float:
+        return (self._minutes or 0.0) * 60
+
+    def redirect_report(self) -> str:
+        return f"the analysis was committed and the pass reached its {self.end_sec / 60:.0f}-minute limit"

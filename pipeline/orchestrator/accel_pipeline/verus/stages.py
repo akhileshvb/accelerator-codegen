@@ -158,13 +158,14 @@ class Run:
 
     def agent(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None = None,
               timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False,
-              watch_proofs: bool = False):
+              watch_proofs: bool = False, watch_commit: bool = False):
         """`tolerate_timeout`: a step that runs out of time returns (its work is then judged by
         the gates, and its session can be continued) instead of stopping the pipeline.
-        `watch_proofs`: the proof watchdog (verus/watch.py) may end the step; it returns like a timeout."""
+        `watch_proofs`, `watch_commit`: the proof / analysis-commit watchdog (verus/watch.py) may end the step;
+        it returns like a timeout."""
         retries = int(self.ctx.setting("agent_retries", 2))
         for attempt in range(retries + 1):
-            res = self._turn(stage, prompt, task, extra, timeout_sec, resume, watch_proofs)
+            res = self._turn(stage, prompt, task, extra, timeout_sec, resume, watch_proofs, watch_commit)
             if res.ok or res.timed_out or attempt == retries or not _TRANSIENT.search(res.error or ""):
                 break
             # a provider hiccup (rate limit, overload, dropped stream): wait, then the same
@@ -175,7 +176,7 @@ class Run:
             time.sleep((900 if "402" in (res.error or "") else 120) * (attempt + 1))
         if res.stalled:
             self.count("stall_escalations")
-            self.note(f"{stage}: the failing-obligation count stopped dropping; step ended")
+            self.note(f"{stage}: ended by its milestone watchdog: {res.stalled.splitlines()[0][:160]}")
             return res
         if not res.ok and res.timed_out and tolerate_timeout:
             self.note(f"{stage}: the step ran out of time; judging what it left")
@@ -185,7 +186,7 @@ class Run:
         return res
 
     def _turn(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None, timeout_sec: int | None,
-              resume: str, watch_proofs: bool = False) -> AgentResult:
+              resume: str, watch_proofs: bool = False, watch_commit: bool = False) -> AgentResult:
         """One codex exec step (stage name ``verus_*``) in the workspace; `resume`: continue that session with
         `task` as the next message (the prompt file is not re-sent: pass prompt="")."""
         ctx = self.ctx
@@ -224,15 +225,15 @@ class Run:
             command_prefix=actions.sandbox_prefix(ctx) if sandboxed else [])
         if sandboxed:
             backend.task_dir = Path(ctx.run_dir) / "tmp"
-        if watch_proofs:
-            backend.stall_watch = watch.ProofStallClock(ctx)
+        if watch_proofs or watch_commit:
+            backend.stall_watch = watch.ProofStallClock(ctx) if watch_proofs else watch.CommitClock(ctx)
         t0, started = time.monotonic(), time.time()
         try:
             result = backend.run_stage(StageRunRequest(
                 stage=stage, instructions=text, user_message=task, agent_name=f"accel_{stage}", model_id=model_id,
                 agent_model=model_id, max_turns=10_000, metadata={"resume_session_id": resume} if resume else {}))
         finally:
-            if watch_proofs:
+            if watch_proofs or watch_commit:
                 watch.end_turn(ctx)
         use = step_usage(codex_home, result, model_id, started, ctx.setting("pricing", {}))
         log_stage_complete(ctx.root, ctx.query, workload, stage=stage, model_id=model_id, backend=result.backend,
@@ -550,14 +551,15 @@ of summary as before."""
 
 
 def _round(r: Run, stage: str, prompt: str, task: str, feedback: str, sid: str,
-           extra: dict[str, str] | None = None) -> str:
+           extra: dict[str, str] | None = None, commit: bool = False) -> str:
     """One round of a write-check loop: the full prompt the first time; after a failed
     check, the feedback goes to the same agent session (its context kept).  Returns the
     session id."""
     if sid and feedback:
-        res = r.agent(stage, "", REVISE_MESSAGE.format(feedback=feedback), resume=sid)
+        res = r.agent(stage, "", REVISE_MESSAGE.format(feedback=feedback), resume=sid, watch_commit=commit)
     else:
-        res = r.agent(stage, prompt, task, {**(extra or {}), "feedback": feedback or "(none: first round)"})
+        res = r.agent(stage, prompt, task, {**(extra or {}), "feedback": feedback or "(none: first round)"},
+                      watch_commit=commit)
     return res.session_id or sid
 
 
@@ -573,7 +575,7 @@ def _analysis(r: Run) -> None:
     task = "Design the aux state and write analysis/analysis.json and inputs/q.inputs."
     feedback, sid = "", ""
     for round_ in range(revisions + 1):
-        sid = _round(r, "verus_analysis", "02_analysis.md", task, feedback, sid)
+        sid = _round(r, "verus_analysis", "02_analysis.md", task, feedback, sid, commit=True)
         if r.dry_run:
             return
         check = r.gate("check_inputs", actions.check_inputs(ctx))

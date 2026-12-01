@@ -1720,7 +1720,12 @@ def _tool(name: str = "", *, read_only: bool = False) -> Callable[[Callable[...,
 @_tool()
 def verus_check_inputs(ctx: VerusContext) -> Any:
     """Check inputs/q.inputs with sql2verus: accepted (and its obligations) or the refusal."""
-    return check_inputs(ctx)
+    res = check_inputs(ctx)
+    if res["ok"]:
+        watch.inputs_accepted(ctx)
+        if note := watch.commit_notice(ctx):
+            res["watchdog"] = note
+    return res
 
 
 @_tool()
@@ -1736,7 +1741,10 @@ def verus_update_analysis(ctx: VerusContext, operations: list[dict[str, Any]]) -
     except (OSError, ValueError, PatchError) as exc:
         return {"applied": False, "error": str(exc)}
     path.write_text(json.dumps(patched, indent=2) + "\n", encoding="utf-8")
-    return {"applied": True, "operations": len(operations)}
+    res: dict[str, Any] = {"applied": True, "operations": len(operations)}
+    if note := watch.commit_notice(ctx):
+        res["watchdog"] = note
+    return res
 
 
 @_tool(read_only=True)
