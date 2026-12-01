@@ -7,7 +7,7 @@ import json
 from accel_pipeline import gates
 from accel_pipeline.config import PerformanceConfig, gates_dir_for_query, query_artifacts_dir
 from accel_pipeline.performance import (
-    actions_line, read_defect, read_requirement, regression_defect, table_actions, weakest_axis, write_defects)
+    actions_line, answer_tables, read_defect, read_requirement, regression_defect, table_actions, weakest_axis, write_defects)
 from conftest import WORKLOAD
 
 CFG = PerformanceConfig()
@@ -123,3 +123,13 @@ def test_the_audit_fails_a_version_that_regressed_against_the_best_sweep_of_the_
     failure = gates.performance_failure(config, WORKLOAD, 6, change_kind="audit")
     assert failure is not None and "late regression" in failure.summary
     assert gates.performance_failure(config, WORKLOAD, 6, change_kind="implementation") is None
+
+
+def test_an_engine_that_reports_no_actions_gets_the_tables_whose_writes_change_the_answer():
+    profiles = {"t1": ("point", ("lineitem",)), "t2": ("bulk", ("orders",)), "t3": ("bulk", ("customer",))}
+    report = {"txn_effects": [{"txn": "t1", "changes_answers_of": 2}, {"txn": "t2", "changes_answers_of": 1},
+                              {"txn": "t3", "changes_answers_of": 0}]}
+    assert answer_tables([report], profiles) == ["lineitem", "orders"]
+    assert answer_tables([], profiles) == []
+    text = " ".join(write_defects(sweep(point(0), point(3, hit=0.2)), ANALYSIS, CFG, {}, written=["lineitem", "orders"]))
+    assert "does not report the maintenance action of each write" in text and "are to: lineitem, orders" in text

@@ -3,30 +3,10 @@
 
 #include "backends/duckdb/api/catalog/query_catalog.hpp"
 #include "backends/duckdb/api/duckdb_runtime.hpp"
-#include "substrate/aux/core/aux_maintenance_decision_log.hpp"
 
 namespace {
 namespace h = accelerator_codegen::duckdb_harness;
 namespace engine = accelerator_codegen::aux_state::engine;
-namespace core = accelerator_codegen::aux_state::core;
-namespace maintenance = accelerator_codegen::aux_state::maintenance;
-
-// What the quick tier projects the write cost from (report fields `build_seconds`, `write_costs`): the state's build, and per
-// suite transaction its commit, the first accelerated read after it, the accelerator's own maintenance time and the action
-// it took (empty: the accelerator took none).
-struct WriteCost {
-  std::string txn;
-  double write_ms = 0, read_ms = 0, maint_ms = -1;
-  std::string action;
-};
-struct Costs {
-  double build_seconds = 0;
-  std::vector<WriteCost> writes;
-};
-
-double MillisecondsSince(std::chrono::steady_clock::time_point start) {
-  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-}
 
 std::string PrivateCopy(const std::string &source) {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -73,7 +53,7 @@ std::vector<std::string> ReferenceSqls(const engine::SharedQueryCatalogEntry &en
 }
 
 void WriteSuiteReport(bool ok, std::size_t checks, const std::vector<std::uint64_t> &tuple_rows,
-                      const std::vector<std::pair<std::string, std::size_t>> &txn_effects, const Costs &costs,
+                      const std::vector<std::pair<std::string, std::size_t>> &txn_effects,
                       const std::string &error) {
   const char *path = std::getenv("ACCEL_SUITE_REPORT");
   if (!path || !*path) return;
@@ -86,14 +66,6 @@ void WriteSuiteReport(bool ok, std::size_t checks, const std::vector<std::uint64
   for (std::size_t i = 0; i < txn_effects.size(); ++i) {
     report << (i ? "," : "") << "{\"txn\":\"" << txn_effects[i].first
            << "\",\"changes_answers_of\":" << txn_effects[i].second << '}';
-  }
-  report << "],\"build_seconds\":" << costs.build_seconds << ",\"write_costs\":[";
-  for (std::size_t i = 0; i < costs.writes.size(); ++i) {
-    const auto &w = costs.writes[i];
-    report << (i ? "," : "") << "{\"txn\":\"" << w.txn << "\",\"write_ms\":" << w.write_ms << ",\"read_ms\":" << w.read_ms
-           << ",\"maint_ms\":" << w.maint_ms;
-    if (!w.action.empty()) report << ",\"action\":\"" << w.action << '"';
-    report << '}';
   }
   report << "],\"checks\":" << checks << ",\"mismatches\":[],\"write_errors\":[],\"executes\":"
          << checks << ",\"examples\":[],\"errors\":[";
@@ -121,7 +93,6 @@ int main(int argc, char **argv) {
     std::size_t checks = 0;
     std::vector<std::uint64_t> tuple_rows;
     std::vector<std::pair<std::string, std::size_t>> txn_effects;
-    Costs costs;
     const auto tuples = h::SuiteTuples(query);
     const auto references = ReferenceSqls(entry, tuples);
     try {
@@ -156,9 +127,6 @@ int main(int argc, char **argv) {
           ++checks;
         }
       } else {
-        const auto build_started = std::chrono::steady_clock::now();
-        h::Query(*reader, h::SqlPair(entry, tuples.empty() ? std::vector<std::string>{} : tuples.front()).second);  // the first read builds the state
-        costs.build_seconds = MillisecondsSince(build_started) / 1000.0;
         h::Compare(*reader, entry);
         if (tuples.empty()) tuple_rows.push_back(h::Query(*reader, references.front())->RowCount());
         ++checks;
@@ -184,33 +152,23 @@ int main(int argc, char **argv) {
         for (const auto &txn : h::SuiteTransactions()) {
           std::vector<std::string> before;
           for (const auto &sql : references) before.push_back(ResultFingerprint(*reader, sql, h::IsBag(sql)));
-          core::ClearMaintenanceDecisionLog();
-          const auto write_started = std::chrono::steady_clock::now();
           writer->BeginTransaction();
           h::Exec(*writer, h::ReadFile(txn));
           if (IsRollbackTransaction(txn)) writer->Rollback();
           else writer->Commit();
-          WriteCost cost{txn.filename().string(), MillisecondsSince(write_started)};
-          if (const auto decision = core::LastMaintenanceDecision()) {
-            cost.action = maintenance::MaintenanceActionName(decision->staged_action);
-            cost.maint_ms = decision->maintenance_us / 1000.0;
-          }
           std::size_t changed = 0;
           for (std::size_t i = 0; i < references.size(); ++i) {
-            const auto read_started = std::chrono::steady_clock::now();
             h::Compare(*reader, entry, tuples.empty() ? std::vector<std::string>{} : tuples[i],
                        "after " + txn.filename().string());
-            if (i == 0) cost.read_ms = MillisecondsSince(read_started);
             changed += before[i] != ResultFingerprint(*reader, references[i], h::IsBag(references[i]));
             ++checks;
           }
           txn_effects.emplace_back(txn.filename().string(), changed);
-          costs.writes.push_back(std::move(cost));
         }
       }
-      WriteSuiteReport(true, checks, tuple_rows, txn_effects, costs, "");
+      WriteSuiteReport(true, checks, tuple_rows, txn_effects, "");
     } catch (const std::exception &error) {
-      WriteSuiteReport(false, checks, tuple_rows, txn_effects, costs, error.what());
+      WriteSuiteReport(false, checks, tuple_rows, txn_effects, error.what());
       throw;
     }
     std::filesystem::remove(db_path);

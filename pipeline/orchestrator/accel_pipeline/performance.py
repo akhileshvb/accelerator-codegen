@@ -11,7 +11,7 @@ from __future__ import annotations
 import collections
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from accel_pipeline.config import PerformanceConfig
 
@@ -50,6 +50,13 @@ def table_actions(reports: list[dict], profiles: Mapping[str, tuple[str, tuple[s
     return {table: dict(counts) for table, counts in out.items()}
 
 
+def answer_tables(reports: list[dict], profiles: Mapping[str, tuple[str, tuple[str, ...]]]) -> list[str]:
+    """The tables written by the suite transactions that change the query's answer (the report's `txn_effects`): the writes
+    the accelerator has to maintain, for an engine whose differential does not report the action each one took."""
+    changing = {e["txn"] for e in (reports[0].get("txn_effects") or []) if e.get("changes_answers_of")} if reports else set()
+    return sorted({t for txn in changing for t in profiles.get(txn, ("", ()))[1]})
+
+
 def actions_line(actions: Mapping[str, Mapping[str, int]]) -> str:
     """The per-table action counts as one line ("" when the differential reported none)."""
     return "; ".join(f"{table}: " + ", ".join(f"{name} {n}" for name, n in sorted(counts.items()))
@@ -60,7 +67,8 @@ def rebuilding_tables(actions: Mapping[str, Mapping[str, int]]) -> list[str]:
     return sorted(t for t, counts in actions.items() if any(REBUILD in name.lower() for name in counts))
 
 
-def _named(tables: list[str], actions: Mapping[str, Mapping[str, int]], coverage: list[dict[str, Any]]) -> str:
+def _named(tables: list[str], actions: Mapping[str, Mapping[str, int]], coverage: list[dict[str, Any]],
+           written: list[str]) -> str:
     delta = {str(c.get("table", "")).lower() for c in coverage if c.get("behavior") == "supported_delta"}
     if tables:
         chosen = [t for t in tables if t.lower() in delta]
@@ -71,7 +79,10 @@ def _named(tables: list[str], actions: Mapping[str, Mapping[str, int]], coverage
     if actions:
         return (f"The differential reports no rebuilding action (per table: {actions_line(actions)}): the fallbacks come from "
                 "a state that is invalidated or declined without a rebuild action; check the maintenance request each write makes.")
-    return "The differential reported no maintenance actions: run quick_check and read which action each write takes."
+    return ("This engine's differential does not report the maintenance action of each write. The writes that change the query's answer, "
+            f"which the state must absorb incrementally, are to: {', '.join(written) or 'the dependent tables'}. Check, for each, the "
+            "maintenance request its write makes (an incremental delta or partition-local update, not a rebuild or an invalidation) "
+            "and measure with run_profile on the write path.")
 
 
 def read_defect(points: Points, analysis: Mapping[str, Any], cfg: PerformanceConfig) -> str:
@@ -91,7 +102,7 @@ def read_defect(points: Points, analysis: Mapping[str, Any], cfg: PerformanceCon
 
 
 def write_defects(points: Points, analysis: Mapping[str, Any], cfg: PerformanceConfig, actions: Mapping[str, Mapping[str, int]],
-                  *, speedups: bool = True) -> list[str]:
+                  *, speedups: bool = True, written: Sequence[str] = ()) -> list[str]:
     """The write path's defects (the first is the summary; empty when the hit rate holds and every mix point beats the SQL):
     a write point that serves fewer of its reads from the state than the read-only point, naming the tables whose
     writes rebuild, and, when `speedups`, a write-mix workload slower than the engine's SQL."""
@@ -107,7 +118,8 @@ def write_defects(points: Points, analysis: Mapping[str, Any], cfg: PerformanceC
             lines.append(f"{_freq(p)}% writes: the workload is {speedup:.2f}x of the engine's SQL (below {cfg.min_workload_speedup:g}x)")
     if not lines:
         return []
-    cause = _named(rebuilding_tables(actions), actions, list((analysis.get("correctness_facts") or {}).get("mutation_coverage") or []))
+    cause = _named(rebuilding_tables(actions), actions, list((analysis.get("correctness_facts") or {}).get("mutation_coverage") or []),
+                   list(written))
     return [f"write path: {lines[0]}", *lines[1:], cause, "Fix the write path (maintenance), not the read path."]
 
 

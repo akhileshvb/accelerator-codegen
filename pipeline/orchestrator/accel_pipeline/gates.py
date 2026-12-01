@@ -101,7 +101,7 @@ from accel_pipeline.data import (
 )
 from accel_pipeline.layout import DATA, code_stamp, query_dir, workload_schema_sql
 from accel_pipeline.performance import (
-    actions_line, load_summary, point_lines, read_defect, regression_defect, table_actions, write_defects)
+    actions_line, answer_tables, load_summary, point_lines, read_defect, regression_defect, table_actions, write_defects)
 from accel_pipeline.repair import Failure, render_evidence, render_failure
 from accel_pipeline.runlog import (
     log_base_bench_gate,
@@ -1307,9 +1307,14 @@ def _unfaithful_rebuilds(pipeline_config: PipelineConfig, workload: dict[str, An
     return unfaithful_rebuilds(reports, txn_files(suite), coverage, statements)
 
 
-def _table_actions(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, reports: list[dict]) -> dict[str, dict[str, int]]:
+def _write_facts(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, reports: list[dict]
+                 ) -> tuple[dict[str, dict[str, int]], list[str]]:
+    """(the maintenance actions per table, the tables whose suite writes change the answer) of the differential's reports."""
     suite = suite_path(pipeline_config.repo_root, str(workload.get("benchmark_name") or ""), query)
-    return table_actions(reports, txn_profiles(suite)) if reports and (suite / MANIFEST).is_file() else {}
+    if not reports or not (suite / MANIFEST).is_file():
+        return {}, []
+    profiles = txn_profiles(suite)
+    return table_actions(reports, profiles), answer_tables(reports, profiles)
 
 
 FULL_REPORT_STEM = "suite_full_report"  # the exit's differential (aux_correctness)
@@ -1329,10 +1334,10 @@ def performance_failure(pipeline_config: PipelineConfig, workload: dict[str, Any
         return None
     analysis = load_query_analysis(pipeline_config.repo_root, query, workload=workload)[1]
     gates_dir = gates_dir_for_query(art)
-    actions = _table_actions(pipeline_config, workload, query, load_reports(gates_dir, FULL_REPORT_STEM) or load_reports(gates_dir))
+    actions, written = _write_facts(pipeline_config, workload, query, load_reports(gates_dir, FULL_REPORT_STEM) or load_reports(gates_dir))
     cfg = pipeline_config.performance
     regression = regression_defect(points, _best_points(pipeline_config, workload, query), cfg) if change_kind == "audit" else ""
-    defects = [d for d in (read_defect(points, analysis, cfg), *write_defects(points, analysis, cfg, actions), regression) if d]
+    defects = [d for d in (read_defect(points, analysis, cfg), *write_defects(points, analysis, cfg, actions, written=written), regression) if d]
     if not defects:
         return None
     return Failure(kind="code", stage=change_kind, source="performance", summary=f"the sweep passed but is too slow: {defects[0]}",
@@ -1382,11 +1387,11 @@ def _plain_report(pipeline_config: PipelineConfig, workload: dict[str, Any], que
             defects.append(f"{projection.summary()}: the full gate would time out. Costliest: {projection.worst}")
     measured, points = _measure(pipeline_config, workload, query, instance)
     report.update(measured)
-    actions = _table_actions(pipeline_config, workload, query, reports)
+    actions, written = _write_facts(pipeline_config, workload, query, reports)
     if line := actions_line(actions):
         report["maintenance"] = line
     analysis = load_query_analysis(pipeline_config.repo_root, query, workload=workload)[1]
-    defects += write_defects(points, analysis, pipeline_config.performance, actions, speedups=False)
+    defects += write_defects(points, analysis, pipeline_config.performance, actions, speedups=False, written=written)
     return report, defects
 
 
