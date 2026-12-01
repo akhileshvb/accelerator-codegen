@@ -435,3 +435,53 @@ def test_the_attempt_aim_carries_what_the_implementation_handed_over(tmp_path):
     it = _iteration(tmp_path, cfg=SimpleNamespace(performance=PerformanceConfig()), baseline=None)
     text = it.aim(1)
     assert "first targets" in text and "top-k heap" in text
+
+
+def test_a_repair_round_that_doubled_the_reads_is_not_undone_when_optimization_starts(tmp_path, monkeypatch):
+    """exit pass (snapshot) -> repair changes the code -> a sweep on it is the new best -> optimization start keeps that code."""
+    from accel_pipeline.config import find_repo_root, load_pipeline_config
+
+    repo = tmp_path / "repo"
+    (repo / "pipeline" / "config").mkdir(parents=True)
+    shutil.copy(find_repo_root() / "pipeline" / "config" / "default.yaml", repo / "pipeline" / "config")
+    module = repo / "accelerators/toybench/q6/toydb/aux/module.cpp"
+    module.parent.mkdir(parents=True)
+    module.write_text("exit version\n")
+    workload = {"name": "q6", "workload_kind": "aux_state", "benchmark_name": "toybench",
+                "snapshot_paths": ["accelerators/toybench/q{N}/toydb/aux/module.cpp"]}
+    cfg = load_pipeline_config(repo_root=repo)
+    monkeypatch.setattr(loop, "rebuild_workload_targets", lambda *a: True)
+    art = loop._art(cfg, workload, 6)
+
+    def sweep(read, kind, iteration):
+        summary = {"composite_score": read, "read_only_query_speedup": read, "by_write_frequency_pct": {"0": row(0)}}
+        _write_summary(repo, workload, summary)
+        record_aux_bench_sweep_outcome(repo, 6, summary, iteration=iteration, change_kind=kind, workload=workload)
+
+    sweep(12.16, "implementation", 0)
+    module.write_text("repaired version, twice as fast\n")
+    sweep(24.4, "bench_sweep", 1)  # the agent's own full sweep in the repair round
+    assert loop._snapshot_speedup(art) == 24.4
+    loop._restore_best_kernel_at_start(cfg, workload, 6, art, 1)
+    assert module.read_text() == "repaired version, twice as fast\n"
+
+
+def test_optimization_start_restores_the_snapshot_only_when_the_trees_last_sweep_is_worse(tmp_path, monkeypatch):
+    from accel_pipeline.config import find_repo_root, load_pipeline_config
+
+    repo = tmp_path / "repo"
+    (repo / "pipeline" / "config").mkdir(parents=True)
+    shutil.copy(find_repo_root() / "pipeline" / "config" / "default.yaml", repo / "pipeline" / "config")
+    module = repo / "accelerators/toybench/q6/toydb/aux/module.cpp"
+    module.parent.mkdir(parents=True)
+    module.write_text("good\n")
+    workload = {"name": "q6", "workload_kind": "aux_state", "benchmark_name": "toybench",
+                "snapshot_paths": ["accelerators/toybench/q{N}/toydb/aux/module.cpp"]}
+    cfg = load_pipeline_config(repo_root=repo)
+    monkeypatch.setattr(loop, "rebuild_workload_targets", lambda *a: True)
+    art = loop._art(cfg, workload, 6)
+    snapshot_best_kernel(cfg, workload, 6, speedup_median=20.0, iteration=0, change_kind="baseline")
+    module.write_text("drifted\n")
+    _write_summary(repo, workload, {"read_only_query_speedup": 8.0})  # the tree's last passing sweep is worse
+    loop._restore_best_kernel_at_start(cfg, workload, 6, art, 1)
+    assert module.read_text() == "good\n"

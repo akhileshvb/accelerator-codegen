@@ -392,10 +392,16 @@ def record_aux_bench_sweep_outcome(
     read_only = float(summary.get("read_only_query_speedup") or 0.0)
     if workload and kind in ("implementation", "baseline", "bench_sweep") and read_only > 0 and summary.get("measurement_ok", True):
         art = query_artifacts_dir(repo_root, query, workload=workload)
-        if kind == "implementation" or not has_best_kernel_snapshot(art):
+        # the snapshot follows every passing sweep that beats it, in any stage: a repair round that doubled the reads is the best version
+        if kind == "implementation" or read_only > _snapshot_speedup(art):
             snapshot_best_kernel(load_pipeline_config(repo_root=repo_root), workload, query, speedup_median=read_only,
                                  iteration=iteration, change_kind=kind)
     return state
+
+
+def _snapshot_speedup(art: Path) -> float:
+    """The read-only speedup of the best kernel snapshot (0 when there is none)."""
+    return float(_read_json_or_empty(snapshot_dir(art) / MANIFEST_NAME).get("speedup_median") or 0.0)
 
 
 def process_aux_bench_after_gates(
@@ -1486,10 +1492,11 @@ def _restore_best_kernel_at_start(cfg: PipelineConfig, workload: dict[str, Any],
     if not has_best_kernel_snapshot(art):
         return
     if iteration == 1:
-        fair_best = float(_read_json_or_empty(snapshot_dir(art) / MANIFEST_NAME).get("speedup_median") or 0.0)
+        fair_best = _snapshot_speedup(art)
         quick_best = float(load_best_valid_baseline(art).get("score") or 0.0)
-        if not (fair_best > 0 and (quick_best <= 0 or quick_best + 0.05 < fair_best)):
-            return
+        tree_best = float(_read_json_or_empty(bench_summary_path(cfg.repo_root, query, workload)).get("read_only_query_speedup") or 0.0)
+        if not (fair_best > 0 and (quick_best <= 0 or quick_best + 0.05 < fair_best)) or tree_best >= fair_best:
+            return  # the tree's last passing sweep is at least the snapshot's: the snapshot is older code, never better
     manifest = restore_best_kernel(cfg, workload, query)
     if manifest is None:
         return
