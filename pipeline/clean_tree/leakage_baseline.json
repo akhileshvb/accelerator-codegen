@@ -196,6 +196,9 @@
  "pipeline/orchestrator/tests/test_canary_resume.py": {
   "path": 3
  },
+ "pipeline/orchestrator/tests/test_cli.py": {
+  "path": 3
+ },
  "pipeline/orchestrator/tests/test_config.py": {
   "engine": 27,
   "path": 1,
@@ -260,6 +263,9 @@
  "pipeline/orchestrator/tests/test_substrate_never_writable.py": {
   "engine": 1,
   "engine_branch": 1
+ },
+ "pipeline/orchestrator/tests/test_test_db.py": {
+  "engine": 6
  },
  "pipeline/orchestrator/tests/test_verus.py": {
   "engine": 1
@@ -331,8 +337,14 @@
   "path": 3,
   "target": 1
  },
+ "scripts/generate_tpch_tbl.sh": {
+  "engine": 4
+ },
  "scripts/make_kestrel_dataset.py": {
   "engine": 5
+ },
+ "scripts/make_test_db.py": {
+  "engine": 7
  },
  "scripts/make_tpch_magnitude_dbs.sh": {
   "engine": 9
@@ -451,6 +463,12 @@
  "substrate/verus/sql2verus/tests/sec/s4.inputs": {
   "symbol": 2
  },
+ "workloads/kestrel/workload.yaml": {
+  "engine": 1
+ },
+ "workloads/null_double/workload.yaml": {
+  "engine": 1
+ },
  "workloads/sec_edgar/schema_reference.md": {
   "engine": 2,
   "symbol": 2
@@ -470,10 +488,17 @@
  "workloads/sec_edgar/test_db_subset.sql": {
   "engine": 2
  },
+ "workloads/sec_edgar/workload.yaml": {
+  "engine": 6,
+  "path": 5
+ },
  "workloads/tpch/schema_constraints.sql": {
   "target": 1
  },
  "workloads/tpch/test_db_subset.sql": {
   "engine": 2
+ },
+ "workloads/tpch/workload.yaml": {
+  "engine": 1
  }
 }

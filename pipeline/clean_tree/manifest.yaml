@@ -50,6 +50,7 @@ keep:
   - eval/harness/slot_gates.*
   - eval/harness/param_source.*
   - eval/harness/param_sets.py
+  - eval/harness/gen_params.py
   # engine-neutral eval drivers: result plotting, comparison drivers, benchmark data and parameters
   - eval/compare/*.py
   - eval/compare/*.sh
