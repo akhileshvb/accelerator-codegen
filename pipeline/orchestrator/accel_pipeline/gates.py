@@ -1331,8 +1331,7 @@ def performance_failure(pipeline_config: PipelineConfig, workload: dict[str, Any
     gates_dir = gates_dir_for_query(art)
     actions = _table_actions(pipeline_config, workload, query, load_reports(gates_dir, FULL_REPORT_STEM) or load_reports(gates_dir))
     cfg = pipeline_config.performance
-    regression = regression_defect(float(summary.get("composite_score") or 0.0), _best_composite(pipeline_config, workload, query), cfg) \
-        if change_kind == "audit" else ""
+    regression = regression_defect(points, _best_points(pipeline_config, workload, query), cfg) if change_kind == "audit" else ""
     defects = [d for d in (read_defect(points, analysis, cfg), *write_defects(points, analysis, cfg, actions), regression) if d]
     if not defects:
         return None
@@ -1340,11 +1339,12 @@ def performance_failure(pipeline_config: PipelineConfig, workload: dict[str, Any
                    evidence="\n".join(point_lines(points)), diagnosis=defects[1:], reproduce='request_gate("aux_exit")')
 
 
-def _best_composite(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> float:
-    """The best composite score a sweep measured during optimization (0 before any)."""
+def _best_points(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> dict[str, Any]:
+    """The points of the best sweep the optimization state holds (empty before any)."""
     from accel_pipeline.optimization.loop import load_optimization_state
 
-    return float(load_optimization_state(pipeline_config.repo_root, query, workload).get("best_composite_score") or 0.0)
+    best = load_optimization_state(pipeline_config.repo_root, query, workload).get("best_summary") or {}
+    return best.get("by_write_frequency_pct") or {}
 
 
 def _last_sweep_scaling(art: Path) -> dict[str, Any]:

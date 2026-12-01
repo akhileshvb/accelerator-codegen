@@ -144,12 +144,23 @@ def load_summary(art: Path) -> dict[str, Any]:
         return {}
 
 
-def regression_defect(now: float, best: float, cfg: PerformanceConfig) -> str:
-    """The audited version scoring well below the best version measured during optimization ("" when it does not)."""
-    if best > 0 and now < cfg.regression_share * best:
-        return (f"late regression: the audited version's composite score is {now:.1f}, against {best:.1f} for the best version "
-                "measured during optimization (saved in best_kernel_snapshot): find what regressed it, or restore that version")
-    return ""
+def regression_defect(points: Points, best: Points, cfg: PerformanceConfig) -> str:
+    """The audited version measuring well below the best version measured during optimization ("" when it does not): at the
+    points both sweeps measured (the read-only point always; a write frequency only when both drew it), the speedup that
+    counts there (reads at 0%, the workload at a write share)."""
+    slow = []
+    for key, now in points.items():
+        before = best.get(key)
+        if before is None:
+            continue
+        axis = "query_only_speedup" if _freq(now) == 0 else "workload_speedup"
+        now_x, best_x = float(now.get(axis) or 0.0), float(before.get(axis) or 0.0)
+        if best_x > 0 and now_x < cfg.regression_share * best_x:
+            slow.append(f"{_freq(now)}% writes {'reads' if axis == 'query_only_speedup' else 'workload'} {now_x:.1f}x against {best_x:.1f}x")
+    if not slow:
+        return ""
+    return ("late regression: the audited version measures below the best version of the optimization stage at the same points ("
+            + "; ".join(slow) + "): the best version is saved in best_kernel_snapshot; find what regressed it, or restore it")
 
 _AXIS_PATH = {
     "write mix": "the maintenance path: which table's writes make reads fall back (the hit rate at the write points) or cost more than they touch",

@@ -7,7 +7,7 @@ import json
 from accel_pipeline import gates
 from accel_pipeline.config import PerformanceConfig, gates_dir_for_query, query_artifacts_dir
 from accel_pipeline.performance import (
-    actions_line, read_defect, read_requirement, table_actions, weakest_axis, write_defects)
+    actions_line, read_defect, read_requirement, regression_defect, table_actions, weakest_axis, write_defects)
 from conftest import WORKLOAD
 
 CFG = PerformanceConfig()
@@ -103,3 +103,23 @@ def test_the_exit_check_passes_a_fast_sweep_and_a_run_without_a_summary(config):
     assert gates.performance_failure(config, WORKLOAD, 6, change_kind="audit") is None
     _sweep_summary(config, sweep(point(0, read=288), point(30, hit=0.99, workload=108)))
     assert gates.performance_failure(config, WORKLOAD, 6, change_kind="audit") is None
+
+
+def test_a_late_regression_is_judged_at_the_points_both_sweeps_measured():
+    best = sweep(point(0, read=263.0), point(10, workload=134.0), point(15, workload=67.0))
+    drawn_otherwise = sweep(point(0, read=251.0), point(60, workload=3.0))  # a harsher write share: not comparable, not judged
+    assert regression_defect(drawn_otherwise, best, CFG) == ""
+    slower = sweep(point(0, read=120.0), point(10, workload=60.0), point(60, workload=3.0))
+    text = regression_defect(slower, best, CFG)
+    assert "0% writes reads 120.0x against 263.0x" in text and "10% writes workload 60.0x against 134.0x" in text
+    assert "60%" not in text and "best_kernel_snapshot" in text
+
+
+def test_the_audit_fails_a_version_that_regressed_against_the_best_sweep_of_the_optimization(config):
+    _sweep_summary(config, sweep(point(0, read=120.0), point(10, workload=60.0)))
+    art = query_artifacts_dir(config.repo_root, 6, workload=WORKLOAD)
+    (art / "optimization_state.json").write_text(json.dumps(
+        {"best_summary": {"by_write_frequency_pct": sweep(point(0, read=263.0), point(10, workload=134.0))}}))
+    failure = gates.performance_failure(config, WORKLOAD, 6, change_kind="audit")
+    assert failure is not None and "late regression" in failure.summary
+    assert gates.performance_failure(config, WORKLOAD, 6, change_kind="implementation") is None
