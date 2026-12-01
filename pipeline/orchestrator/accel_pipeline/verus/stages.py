@@ -798,8 +798,8 @@ FIX_MESSAGE = """The gates failed after your last change (stage: {stage}). The f
 {failure}
 
 Fix it in crate/src (the frozen files, the glue and the tests stay as they are), check it with the
-tools ({check}), and end with the same kind of summary as before. For proof failures,
-contracts/proof_method.md maps each obligation to its standard proof and the verus_common lemmas;
+tools ({check}), and end with the same kind of summary as before. For proof failures: check the part you
+changed first (verus_verify with file and function); contracts/proof_method.md maps each obligation to its standard proof and the verus_common lemmas;
 work top-down from the failing top-level fact (build / apply / execute). Never stub out build / apply /
 execute (e.g. an execute that always returns None) to make verification pass: the tests reject a kernel
 that declines most reads."""
@@ -971,6 +971,7 @@ def kernel(r: Run) -> None:
     gate failures go back to that session.  On a rerun, a kernel whose code already
     passed continues straight to the proofs in its saved session."""
     rounds = int(r.ctx.setting("stages.kernel_fix_rounds", 4))
+    started = time.time()
     sid = r.state.kernel_session
     note_path = r.ctx.ws / "analysis" / "operator_note.md"  # a reviewer's note for the next agent step, used once
     note = ""
@@ -1023,6 +1024,10 @@ def kernel(r: Run) -> None:
     if not gates["ok"]:
         raise PipelineStop("the kernel does not pass its gates: " + _brief(gates, 3000))
     r.note(f"kernel verified ({gates.get('verified')} verified in {gates.get('verify_seconds')}s), tests pass")
+    published = actions.published_lines(r.ctx, started)
+    r.state.proof["published_lines"] = r.state.proof.get("published_lines", 0) + published
+    r.note(f"proof library: {published} lines published by this kernel" if published
+           else "proof library: nothing published by this kernel (no generic lemma or structure lifted)")
 
 
 def integration(r: Run) -> None:
@@ -1202,16 +1207,21 @@ def _full_bench(r: Run, tag: str, runner: Path | None = None, draw: Draw | None 
     return actions.score(b, r.ctx), b
 
 
-def _paired_bench(r: Run, tag: str, best: Path, cand: Path) -> dict[str, Any]:
+def _paired_bench(r: Run, tag: str, best: Path, cand: Path, threshold: float, noise_pct: float) -> dict[str, Any]:
     """Best and candidate benched alternately (best, cand, cand, best, ...), so
     both see the same machine conditions; compared by their median scores.
     A score stored from an earlier run drifts with the machine's load by more
-    than the gains being judged."""
+    than the gains being judged.
+
+    Decided early when the pairs already settle it (each pair costs two full benches): a first pair the
+    candidate loses by more than the noise margin rejects it; two pairs won, each by more than
+    threshold + noise, accept it (the third could not plausibly change the verdict)."""
     rounds = int(r.ctx.setting("optimization.bench.paired_rounds", 3))
     # one fresh random draw of parameters for this decision, the same for both sides and every round
     draw = new_draw(r.ctx, tag)
     scores: dict[str, list[float]] = {"best": [], "cand": []}
     benches: dict[str, list[dict[str, Any]]] = {"best": [], "cand": []}
+    early = ""
     for i in range(rounds):
         order = [("best", best), ("cand", cand)] if i % 2 == 0 else [("cand", cand), ("best", best)]
         for who, runner in order:
@@ -1220,12 +1230,51 @@ def _paired_bench(r: Run, tag: str, best: Path, cand: Path) -> dict[str, Any]:
                 return {"ok": False, "who": who, "bench": b}
             scores[who].append(s)
             benches[who].append(b)
+        early = _early_verdict(scores, threshold, noise_pct)
+        if early:
+            break
     med = {k: statistics.median(v) for k, v in scores.items()}
     mid = {k: benches[k][v.index(sorted(v)[len(v) // 2])] for k, v in scores.items()}
     spread = (max(scores["best"]) - min(scores["best"])) / med["best"] * 100.0
     wins = sum(c > b for c, b in zip(scores["cand"], scores["best"]))
     return {"ok": True, **draw_summary(draw), "best": med["best"], "cand": med["cand"], "scores": scores, "wins": wins,
-            "rounds": rounds, "best_spread_pct": spread, "cand_bench": mid["cand"], "best_bench": mid["best"]}
+            "rounds": len(scores["best"]), "early": early, "best_spread_pct": spread, "cand_bench": mid["cand"],
+            "best_bench": mid["best"]}
+
+
+def _early_verdict(scores: dict[str, list[float]], threshold: float, noise_pct: float) -> str:
+    """"reject" | "accept" | "": whether the pairs benched so far settle the decision."""
+    gains = [(c / b - 1.0) * 100.0 for c, b in zip(scores["cand"], scores["best"])]
+    if len(gains) == 1 and gains[0] < -max(threshold, 3.0 * noise_pct):
+        return "reject"
+    if len(gains) == 2 and min(gains) > threshold + noise_pct:
+        return "accept"
+    return ""
+
+
+def weakest_point(bench: dict[str, Any]) -> str:
+    """The axis of a bench with the lowest speedup over the plain query (the pipeline's target for the
+    next attempt): the reads, or one write mix."""
+    axes = {"reads": float(bench.get("read_speedup") or 0.0)}
+    axes.update({f"the {m['write_fraction']:.0%} write mix": float(m.get("speedup") or 0.0) for m in bench.get("mixes") or []})
+    if len(axes) < 2 and not bench.get("read_speedup"):
+        return "(no measurement yet)"
+    name, worst = min(axes.items(), key=lambda kv: kv[1])
+    others = ", ".join(f"{k} {v:.1f}x" for k, v in axes.items() if k != name)
+    return f"{name} at {worst:.1f}x the plain query ({others})"
+
+
+def regressed_axis(best: dict[str, Any], cand: dict[str, Any], max_pct: float) -> str:
+    """The axis (reads or a write mix) on which the candidate is slower than the best by more than `max_pct`,
+    else '': a gain on one axis must not be bought with a collapse on another."""
+    pairs = [("reads", float(best.get("read_speedup") or 0.0), float(cand.get("read_speedup") or 0.0))]
+    by_mix = {m["write_fraction"]: float(m.get("speedup") or 0.0) for m in cand.get("mixes") or []}
+    pairs += [(f"the {m['write_fraction']:.0%} write mix", float(m.get("speedup") or 0.0), by_mix[m["write_fraction"]])
+              for m in best.get("mixes") or [] if m["write_fraction"] in by_mix]
+    for name, was, now in pairs:
+        if was > 0 and now < was * (1.0 - max_pct / 100.0):
+            return f"{name} fell from {was:.2f}x to {now:.2f}x"
+    return ""
 
 
 def _best_runner_frozen(ctx: VerusContext) -> Path:
@@ -1335,6 +1384,15 @@ def _optimization(r: Run) -> None:
             st.infeasible[str(h)] = str(why_inf)
         if report.get("structural_considered"):
             st.structural_considered = True
+        if "OPTIMIZATION_SATURATED" in res.final_text and not report.get("saturation_evidence"):
+            message = ("Your OPTIMIZATION_SATURATED claim needs `saturation_evidence` in the json block: for the weakest "
+                       "point and each hotspot of the profile, the measurement showing it is at its floor (share, "
+                       "per-op cost against the work it must do).")
+            restore_kernel(ctx, "best")
+            st.record(Attempt(n, "saturation_claim", "both", False, False, 0.0, "rejected: no profile evidence"))
+            o["stop"] = asdict(st)
+            r.state.save(ctx)
+            continue
         if "OPTIMIZATION_SATURATED" in res.final_text:
             stop, why = should_stop(st, cfg, saturated_claim=True)
             if stop:
@@ -1385,6 +1443,7 @@ def _opt_extra(r: Run, st: StopState, o: dict[str, Any], message: str, mixes: li
         if lines else "(no attempts yet)",
         "profile": _brief(o.get("profile") or {"note": "no profile yet"}, 8000),
         "owed": "\n".join(f"- {x}" for x in uncovered(st, cfg)) or "- nothing: you may stop when gains run out",
+        "weakest": weakest_point(o.get("best_bench") or {}),
         "message": message or "(none)",
         "mixes": ",".join(str(m) for m in (mixes or [])),
         "structural_left": str(int(r.ctx.setting("optimization.max_structural_moves", 2)) - int(o.get("structural_moves", 0))),
@@ -1430,7 +1489,8 @@ def _try_candidate(r: Run, o: dict[str, Any], threshold: float, structural: bool
     if not gates["ok"]:
         return reject(f"gates failed ({gates.get('stage')})")
     cand_runner = actions.freeze_runner(ctx, "candidate")
-    pb = _paired_bench(r, f"attempt_{o['attempt']}", _best_runner_frozen(ctx), cand_runner)
+    pb = _paired_bench(r, f"attempt_{o['attempt']}", _best_runner_frozen(ctx), cand_runner, threshold,
+                       float(o.get("noise_pct") or 0.0))
     actions.write_result(ctx, f"attempt_{o['attempt']}_bench", pb)
     if not pb["ok"]:
         return reject(f"bench failed ({pb.get('who')})")
@@ -1445,6 +1505,8 @@ def _try_candidate(r: Run, o: dict[str, Any], threshold: float, structural: bool
     if gain <= threshold or not majority:
         return reject(f"paired median {score:.3f} vs best {pb['best']:.3f} ({gain:+.1f}%, needs > {threshold:.1f}%; "
                       f"won {pb['wins']}/{pb['rounds']} pairs)")
+    if collapsed := regressed_axis(pb["best_bench"], bench, float(ctx.setting("optimization.max_axis_regression_pct", 15))):
+        return reject(f"{collapsed} (the score gained {gain:+.1f}%)")
     snapshot_kernel(ctx, "best")
     shutil.rmtree(Path(ctx.run_dir) / "runners" / "best", ignore_errors=True)
     cand_runner.rename(Path(ctx.run_dir) / "runners" / "best")

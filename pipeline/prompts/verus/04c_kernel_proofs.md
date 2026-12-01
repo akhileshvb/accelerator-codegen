@@ -16,13 +16,21 @@ invariant's meaning and the three top-level facts (build gives the invariant
 for `db`; apply gives it for `db2`; execute returns `query_result`), then
 prove what each needs. Prove those top-level facts before polishing
 infrastructure; if a data structure's own proof grows large, simplify the
-structure instead. Re-run `verus_verify` often (it takes seconds), reading
-the first error rather than the whole output. When
+structure instead. After each edit check only what you changed: `verus_verify(file="read.rs", function="execute")`
+(a source file, optionally one function; seconds, where the whole crate takes longer as it grows), reading the
+first error rather than the whole output; run the whole-crate `verus_verify` when the part passes. The pipeline
+watches the failing-obligation count: when it has not dropped for about 10 minutes the next whole-crate
+`verus_verify` says so, and at about 20 minutes your turn is ended and a reviewer's diagnosis of the stuck
+obligations comes back to you. So when the same obligation survives a few attempts, stop patching it: find the fact
+it needs that nothing gives it, or simplify the structure that makes it hard. When
 the crate verifies, run `verus_test` (with proofs, the default) and
 `verus_test(snapshots=true)`: proving may have changed the code.
 
-Add general lemmas to `prooflib/src/lib.rs` and publish them with
-`prooflib_publish` when they would serve other queries. Record what you
+Before you end, publish what other kernels can reuse: every lemma or structure of your crate that names nothing
+of this query's spec or types (generic over keys, sequences, sums, maps, orderings) moves to `prooflib/src/lib.rs`
+(additions only), your crate uses it from there, and `prooflib_publish` publishes it (the library is re-verified with
+its dependents). A later query reuses it instead of re-proving it. Say in your summary what you published, or that
+nothing was generic. Record what you
 learned about proving (what invariant shapes, triggers or lemma structure
 worked, with verification times) with `playbook_append` (section `proofs`).
 

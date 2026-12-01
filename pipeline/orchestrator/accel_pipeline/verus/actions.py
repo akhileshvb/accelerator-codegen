@@ -1261,6 +1261,17 @@ def prooflib_publish(ctx: VerusContext, note: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+def published_lines(ctx: VerusContext, since: float) -> int:
+    """Lines this workload added to the proof library since `since` (its provenance log)."""
+    log = Path(ctx.pipeline_root) / "verus" / "prooflib_provenance.jsonl"
+    try:
+        records = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return 0
+    return sum(int(r.get("added_lines", 0)) for r in records
+               if r.get("workload") == ctx.workload_name and r.get("query") == ctx.query and r.get("ts", 0) >= since)
+
+
 def playbook_append(ctx: VerusContext, section: str, title: str, body: str, evidence: str) -> dict[str, Any]:
     if section not in ("performance", "proofs"):
         return {"ok": False, "error": "section must be 'performance' or 'proofs'"}
@@ -1771,11 +1782,17 @@ def verus_test(ctx: VerusContext, snapshots: bool = False, proofs: bool = True) 
 
 
 @_tool()
-def verus_bench(ctx: VerusContext, write_mixes: str = "0.01,0.05") -> Any:
-    """Build and benchmark on the iteration dataset (Verus store): read speedup per parameter tuple, write mixes, score."""
+def verus_bench(ctx: VerusContext, write_mixes: str = "0.01,0.05", thorough: bool = False) -> Any:
+    """Build and benchmark on the iteration dataset (Verus store): read speedup per parameter tuple, write mixes, score.
+    Quick by default (a quarter of the operations, half the repetitions: direction, not the verdict); thorough=true
+    runs the pipeline's own size."""
     if not (b := build_runner(ctx))["ok"]:
         return b
-    r = bench(ctx, [float(x) for x in write_mixes.split(",") if x.strip()], tag="agent_bench")
+    mixes = [float(x) for x in write_mixes.split(",") if x.strip()]
+    reps, ops = bench_size(ctx, mixes)
+    if not thorough:
+        reps, ops = max(2, reps // 2), max(20, ops // 4)
+    r = bench(ctx, mixes, tag="agent_bench", reps=reps, ops=ops)
     return {**r, "score": score(r, ctx)}
 
 

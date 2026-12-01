@@ -169,7 +169,7 @@ def test_leak_check_flags_copied_kernel(tmp_path: Path) -> None:
 
 def test_prompts_render_without_holes(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
-    extra = {k: "x" for k in ("feedback", "missed", "failure", "phase", "request", "verify_cmd", "best_score", "noise_pct", "history", "profile",
+    extra = {k: "x" for k in ("feedback", "missed", "failure", "phase", "request", "verify_cmd", "best_score", "noise_pct", "history", "profile", "weakest",
                               "owed", "message", "mixes", "structural_left")}
     for p in sorted((REPO / "pipeline" / "prompts" / "verus").glob("*.md")):
         text = render(ctx, p.name, extra)
@@ -570,7 +570,7 @@ def test_paired_bench_shares_one_draw_and_new_decisions_differ(tmp_path, monkeyp
 
     def fake_bench(c, mixes, tag="", runner=None, draw=None, **kw):
         seen.append((tag, runner, draw.seed))
-        return {"ok": True, "read_speedup": 2.0 if runner == "cand" else 1.0, "mixes": []}
+        return {"ok": True, "read_speedup": 1.01 if runner == "cand" else 1.0, "mixes": []}
 
     monkeypatch.setattr(stages.actions, "bench", fake_bench)
 
@@ -579,13 +579,58 @@ def test_paired_bench_shares_one_draw_and_new_decisions_differ(tmp_path, monkeyp
 
     r = R()
     r.ctx = ctx
-    first = stages._paired_bench(r, "attempt_1", "best", "cand")
-    second = stages._paired_bench(r, "attempt_2", "best", "cand")
+    first = stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 0.0)
+    second = stages._paired_bench(r, "attempt_2", "best", "cand", 2.0, 0.0)
     seeds1 = {s for t, _, s in seen if t.startswith("attempt_1")}
     seeds2 = {s for t, _, s in seen if t.startswith("attempt_2")}
     assert len(seen) == 12 and len(seeds1) == 1 and len(seeds2) == 1 and seeds1 != seeds2
     assert first["param_seed"] in seeds1 and second["param_seed"] in seeds2
     assert (Path(ctx.art) / "param_draws").is_dir()
+
+
+def _paired(tmp_path, monkeypatch, cand_speedups):
+    from accel_pipeline.verus import stages
+
+    ctx = _pctx(tmp_path)
+    cand_rounds = iter(cand_speedups)
+    benched = []
+
+    def fake_bench(c, mixes, tag="", runner=None, draw=None, **kw):
+        if runner == "cand":
+            benched.append(next(cand_rounds))
+        return {"ok": True, "read_speedup": benched[-1] if runner == "cand" else 1.0, "mixes": []}
+
+    monkeypatch.setattr(stages.actions, "bench", fake_bench)
+    r = type("R", (), {})()
+    r.ctx = ctx
+    return stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 1.0), benched
+
+
+def test_a_clear_loss_in_the_first_pair_rejects_without_the_other_rounds(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [0.8, 1.5, 1.5])
+    assert pb["early"] == "reject" and pb["rounds"] == 1 and len(benched) == 1
+
+
+def test_two_clear_wins_accept_without_the_third_round(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [1.3, 1.3, 1.3])
+    assert pb["early"] == "accept" and pb["rounds"] == 2 and pb["wins"] == 2
+
+
+def test_a_close_call_runs_every_round(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [1.03, 1.2, 1.03])
+    assert pb["early"] == "" and pb["rounds"] == 3 and len(benched) == 3
+
+
+def test_the_weakest_axis_is_named_and_a_collapse_on_one_axis_blocks_an_accept():
+    from accel_pipeline.verus import stages
+
+    best = {"read_speedup": 8.6, "mixes": [{"write_fraction": 0.01, "speedup": 3.1}, {"write_fraction": 0.1, "speedup": 0.9}]}
+    assert stages.weakest_point(best).startswith("the 10% write mix at 0.9x")
+    assert stages.weakest_point({"read_speedup": 1.2, "mixes": [{"write_fraction": 0.05, "speedup": 4.0}]}).startswith("reads at 1.2x")
+    assert stages.weakest_point({}) == "(no measurement yet)"
+    faster_reads = {"read_speedup": 12.0, "mixes": [{"write_fraction": 0.01, "speedup": 3.0}, {"write_fraction": 0.1, "speedup": 0.6}]}
+    assert "10% write mix fell from 0.90x to 0.60x" in stages.regressed_axis(best, faster_reads, 15)
+    assert stages.regressed_axis(best, {**faster_reads, "mixes": best["mixes"]}, 15) == ""
 
 
 def test_random_params_added_once_to_frozen_tests(tmp_path):
