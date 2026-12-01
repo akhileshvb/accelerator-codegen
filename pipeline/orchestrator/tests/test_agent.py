@@ -1029,3 +1029,24 @@ def test_the_agent_sandbox_gets_no_cgroup_to_write(tmp_path, monkeypatch):
     args = agent.prefix([], tmp_path)
     assert args[args.index("--unsetenv") + 1] == "ACCEL_CGROUP"  # its /sys is read-only; the session's cap bounds it
     assert not agent._forwarded_to_mcp("ACCEL_CGROUP") and agent._forwarded_to_mcp("ACCEL_RUN_MEMORY_MB")
+
+
+def test_a_stage_milestone_nudges_then_redirects_until_its_gate_passes(tmp_path):
+    _git_repo(tmp_path)
+    art = tmp_path / "art"
+    (art / "gates").mkdir(parents=True)
+    clock = agent.ProgressClock(art, tmp_path, query=1, stage="implementation", pipeline_config=_repo_config(tmp_path),
+                                nudge_sec=0, redirect_sec=0, started_wall=time.time() - 30, sample_sec=0.05,
+                                milestone=("quick_check", 10, 20))
+    assert clock.poll() == "redirect"
+    report = clock.redirect_report()
+    assert "No passing quick_check" in report and "simplest correct form" in report
+    clock._publish()
+    assert "quick_check has not passed" in agent.footer(art)
+    (art / "gates" / "quick_check.json").write_text('{"status": "pass"}')
+    assert clock.poll() == ""
+    clock = agent.ProgressClock(art, tmp_path, query=1, stage="implementation", pipeline_config=_repo_config(tmp_path),
+                                nudge_sec=0, redirect_sec=0, started_wall=time.time() - 15, sample_sec=0.05,
+                                milestone=("quick_check", 10, 20))
+    (art / "gates" / "quick_check.json").unlink()
+    assert clock.poll() == "nudge"
