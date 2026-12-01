@@ -57,6 +57,7 @@
     "escaped": "agent-reported blocker persists|pipeline stopped"
   },
   "primitive_extension": {
+    "not_applicable": {"postgres": "the publisher rebuilds dependents with a host-side cmake of the main build tree; a server engine builds only in its container (host.sh build)"},
     "about": "the agent extends a published primitive with an additive API; the publisher rebuilds the dependents and publishes",
     "expect": [
       "\\[tool primitive_publish\\] .*\"changed_headers\": \\[\\s*\"[^\"]+\"\\s*\\]",
