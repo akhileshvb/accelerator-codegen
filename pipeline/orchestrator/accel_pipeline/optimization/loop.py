@@ -1546,7 +1546,8 @@ def run(
                 before = best()
                 process_aux_bench_after_gates(pipeline_config.repo_root, query, iteration=iteration, change_kind="optimization", workload=workload)
                 improved = best() > before
-                if improved:  # the tree the gate batch measured is the best measured version: rollbacks and the audit's baseline are this one
+                if str(load_best_valid_baseline(art).get("attempt_id", "")).startswith(f"iter{iteration}_a"):
+                    # an attempt of this iteration was kept and the gate batch passed on it: it is the version a rollback returns to
                     snapshot_best_kernel(pipeline_config, workload, query, iteration=iteration, change_kind="optimization",
                                          speedup_median=float(read_json(bench_summary_path(pipeline_config.repo_root, query, workload)).get("read_only_query_speedup") or 0.0))
             else:
