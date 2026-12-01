@@ -214,6 +214,21 @@ class QuickTierConfig:
     implementation_bench_repeats: int = 1  # sweep repeats at the implementation exit (0: the suite's bench_repeats, as the audit runs); was the suite's
     profile_run_budget_sec: float = 25.0  # run_profile: the longest a sampled bench run is sized to take (reference queries included); was 100
     admission_gates: tuple[str, ...] = ("aux_exit", "aux_correctness", "aux_bench_sweep", "aux_tsan")  # request_gate refuses these until quick_check passed on the current code
+    write_points: tuple[int, ...] = (3, 25)  # write shares (percent of operations) quick_check measures after its read-only point; empty: none
+
+
+@dataclass(frozen=True)
+class PerformanceConfig:
+    """What a measured accelerator is held to (accel_pipeline.performance): by quick_check on its subset, by the
+    implementation exit and by the audit on the sweep, and what the optimization stage targets."""
+
+    min_read_speedup: float = 2.0  # the read-only speedup over the engine's SQL, at least, whatever the analysis claims
+    read_share: float = 0.1  # of the analysis's typical read_work_ratio (priced at SF3000) the measured read must reach ...
+    read_floor_cap: float = 25.0  # ... but never more than this: the gate measures a far smaller scale than the analysis prices
+    min_workload_speedup: float = 1.0  # every write-mix point must beat the engine's SQL
+    hit_drop: float = 0.2  # a write point may serve this much less of its reads from the state than the read-only point
+    regression_share: float = 0.7  # the audited sweep's composite score must reach this share of the best one measured in optimization
+    structural_attempts: int = 2  # the first attempts of an optimization iteration are structural moves; later ones may tune
 
 
 @dataclass(frozen=True)
@@ -298,6 +313,7 @@ class PipelineConfig:
     write_policy: str = "enforce"
     measurement: MeasurementConfig = field(default_factory=MeasurementConfig)
     quick_tier: QuickTierConfig = field(default_factory=QuickTierConfig)
+    performance: PerformanceConfig = field(default_factory=PerformanceConfig)
     concurrency: ConcurrencyConfig = field(default_factory=ConcurrencyConfig)
     test_suite: SuiteConfig = field(default_factory=SuiteConfig)
 
@@ -401,7 +417,7 @@ def optimization_settings(block: dict[str, Any], where: str) -> dict[str, Any]:
 
 _YAML_SETTINGS = (
     "sandbox", "sandbox_extra_ro", "sandbox_extra_rw", "write_policy", "stage_max_turns",
-    "write_paths", "allowed_commands", "repair", "advisor", "session", "data_tools", "measurement", "quick_tier", "concurrency",
+    "write_paths", "allowed_commands", "repair", "advisor", "session", "data_tools", "measurement", "quick_tier", "performance", "concurrency",
 )
 
 

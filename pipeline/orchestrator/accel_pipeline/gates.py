@@ -100,6 +100,8 @@ from accel_pipeline.data import (
     workload_dataset_dir,
 )
 from accel_pipeline.layout import DATA, code_stamp, query_dir, workload_schema_sql
+from accel_pipeline.performance import (
+    actions_line, load_summary, point_lines, read_defect, regression_defect, table_actions, write_defects)
 from accel_pipeline.repair import Failure, render_evidence, render_failure
 from accel_pipeline.runlog import (
     log_base_bench_gate,
@@ -1305,6 +1307,46 @@ def _unfaithful_rebuilds(pipeline_config: PipelineConfig, workload: dict[str, An
     return unfaithful_rebuilds(reports, txn_files(suite), coverage, statements)
 
 
+def _table_actions(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, reports: list[dict]) -> dict[str, dict[str, int]]:
+    suite = suite_path(pipeline_config.repo_root, str(workload.get("benchmark_name") or ""), query)
+    return table_actions(reports, txn_profiles(suite)) if reports and (suite / MANIFEST).is_file() else {}
+
+
+FULL_REPORT_STEM = "suite_full_report"  # the exit's differential (aux_correctness)
+PERFORMANCE_KINDS = ("implementation", "audit")  # the checks whose sweep is held to the analysis's promise
+
+
+def performance_failure(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, *, change_kind: str) -> Failure | None:
+    """The last passing sweep (aux_bench_summary.json) held to what the analysis promises: reads as fast as its units
+    predict, the hit rate kept under writes, every write mix beating the engine's SQL. None when it is; else the defect,
+    naming the path to fix (and, for the write path, the table whose writes rebuild)."""
+    if workload.get("workload_kind") != "aux_state" or change_kind not in PERFORMANCE_KINDS:
+        return None
+    art = query_artifacts_dir(pipeline_config.repo_root, query, workload=workload)
+    summary = load_summary(art)
+    points = summary.get("by_write_frequency_pct") or {}
+    if not points:
+        return None
+    analysis = load_query_analysis(pipeline_config.repo_root, query, workload=workload)[1]
+    gates_dir = gates_dir_for_query(art)
+    actions = _table_actions(pipeline_config, workload, query, load_reports(gates_dir, FULL_REPORT_STEM) or load_reports(gates_dir))
+    cfg = pipeline_config.performance
+    regression = regression_defect(float(summary.get("composite_score") or 0.0), _best_composite(pipeline_config, workload, query), cfg) \
+        if change_kind == "audit" else ""
+    defects = [d for d in (read_defect(points, analysis, cfg), *write_defects(points, analysis, cfg, actions), regression) if d]
+    if not defects:
+        return None
+    return Failure(kind="code", stage=change_kind, source="performance", summary=f"the sweep passed but is too slow: {defects[0]}",
+                   evidence="\n".join(point_lines(points)), diagnosis=defects[1:], reproduce='request_gate("aux_exit")')
+
+
+def _best_composite(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> float:
+    """The best composite score a sweep measured during optimization (0 before any)."""
+    from accel_pipeline.optimization.loop import load_optimization_state
+
+    return float(load_optimization_state(pipeline_config.repo_root, query, workload).get("best_composite_score") or 0.0)
+
+
 def _last_sweep_scaling(art: Path) -> dict[str, Any]:
     """The thread_scaling of the last passing bench sweep (the exit run's), {} when there is none."""
     try:
@@ -1338,23 +1380,40 @@ def _plain_report(pipeline_config: PipelineConfig, workload: dict[str, Any], que
         report["writes_total"] = projection.summary()
         if projection.over:
             defects.append(f"{projection.summary()}: the full gate would time out. Costliest: {projection.worst}")
-    report.update(_measure(pipeline_config, workload, query, instance))
+    measured, points = _measure(pipeline_config, workload, query, instance)
+    report.update(measured)
+    actions = _table_actions(pipeline_config, workload, query, reports)
+    if line := actions_line(actions):
+        report["maintenance"] = line
+    analysis = load_query_analysis(pipeline_config.repo_root, query, workload=workload)[1]
+    defects += write_defects(points, analysis, pipeline_config.performance, actions, speedups=False)
     return report, defects
 
 
-def _measure(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, instance: dict[str, str]) -> dict[str, str]:
-    """Read latency against the engine's SQL, and perf counters, from the aux bench on the subset."""
+def _measure(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, instance: dict[str, str]
+             ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """(the report's read, counters and write-mix entries, the measured points by write frequency): read latency against
+    the engine's SQL and perf counters from the aux bench on the subset, then the quick tier's write-mix points (each
+    with its speedup and the share of reads the accelerator served)."""
     if not instance:
-        return {}
+        return {}, {}
+    from accel_pipeline.optimization import bench as perf_bench
+
     bench = Bench(pipeline_config, workload, query, instance)
     try:
-        row = bench.row()
+        rows = [bench.row()]
+        read_only = rows[0]
+        missing = [c for c in READ_COLUMNS if c not in read_only]
+        if missing:  # the bench harness breaks its contract: host_bootstrap's gate refuses it
+            return {"read": f"unavailable (the bench printed no {', '.join(missing)}: bench_sweep_contract.md)"}, {}
+        rows += [bench.row(pct) for pct in pipeline_config.quick_tier.write_points]
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-        return {"read": f"unavailable ({str(exc)[-300:]})"}
-    missing = [c for c in READ_COLUMNS if c not in row]
-    if missing:  # the bench harness breaks its contract: host_bootstrap's gate refuses it
-        return {"read": f"unavailable (the bench printed no {', '.join(missing)}: bench_sweep_contract.md)"}
-    return {"read": read_line(row), "counters": counters_line(bench.counters(row))}
+        return {"read": f"unavailable ({str(exc)[-300:]})"}, {}
+    points = perf_bench.summarize_sweep_rows(rows)["by_write_frequency_pct"]
+    report = {"read": read_line(read_only), "counters": counters_line(bench.counters(read_only))}
+    if len(points) > 1:
+        report["write_mix"] = point_lines(points)[1:]
+    return report, points
 
 
 def _sanitizer_evidence(data: dict[str, Any]) -> str:
@@ -1876,8 +1935,8 @@ MIN_REBUILD_MS = 1.0
 SUITE_REPORT_STEM = "suite_quick_report"
 
 
-def report_paths(gates_dir: Path) -> list[Path]:
-    return [gates_dir / f"{SUITE_REPORT_STEM}.json", gates_dir / f"{SUITE_REPORT_STEM}_threads1.json"]
+def report_paths(gates_dir: Path, stem: str = SUITE_REPORT_STEM) -> list[Path]:
+    return [gates_dir / f"{stem}.json", gates_dir / f"{stem}_threads1.json"]
 
 
 @dataclass
@@ -1961,9 +2020,9 @@ def project(reports: list[dict], *, profiles: dict[str, tuple[str, tuple[str, ..
     return out
 
 
-def load_reports(gates_dir: Path) -> list[dict]:
+def load_reports(gates_dir: Path, stem: str = SUITE_REPORT_STEM) -> list[dict]:
     reports = []
-    for path in report_paths(gates_dir):
+    for path in report_paths(gates_dir, stem):
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):

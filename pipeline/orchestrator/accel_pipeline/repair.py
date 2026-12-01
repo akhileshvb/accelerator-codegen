@@ -358,9 +358,18 @@ def _check_gates(ctx: RepairCtx, gates: list[str], quarantined: set[str]) -> Fai
         return Failure(kind="orchestrator", stage=ctx.stage, source="gate_runner",
                        summary=f"{type(exc).__name__}: {exc}", evidence=traceback.format_exc())
     if failed is None:
-        return None
+        return _performance_check(ctx, names)
     return failure_from_gate(failed, stage=ctx.stage, workload=ctx.workload,
                              repo_root=ctx.pipeline_config.repo_root, load_factor=ctx.pipeline_config.repair.load_factor)
+
+
+def _performance_check(ctx: RepairCtx, names: list[str]) -> Failure | None:
+    """A passing sweep that is slower than the analysis promises is a failure of the stage's work (the query's)."""
+    from accel_pipeline import gates as gate_mod  # gates imports Failure from this module
+
+    if not gate_mod.SWEEP_GATES & set(names):
+        return None
+    return gate_mod.performance_failure(ctx.pipeline_config, ctx.workload, ctx.query, change_kind=ctx.change_kind)
 
 
 def _run_gates(ctx: RepairCtx, names: list[str]) -> tuple[list[GateResult], GateResult | None]:

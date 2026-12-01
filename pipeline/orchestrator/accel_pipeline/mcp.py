@@ -978,9 +978,11 @@ def make_quick_tools(ctx: ToolContext):
         targets of your own test binaries, built and run: put the brute-force oracle test here) and, unless
         differential=False, the frozen suite at N and 1 threads on the join-closed test subset.
         A pass reports: the state build's seconds at N and 1 thread with the speedup, projected to the full
-        dataset; read latency against the engine's own SQL; each write kind's maintenance action and projected
-        full-scale cost; perf counters of the read and the build. A serial or over-budget build and a write that
-        rebuilds the state fail the check, each with the next step. The subset is never a tuning target.
+        dataset; read latency against the engine's own SQL; the write-mix points (workload speedup and the share of
+        reads the accelerator served at each); the maintenance actions per table; each write kind's maintenance action
+        and projected full-scale cost; perf counters of the read and the build. A serial or over-budget build, a write
+        that rebuilds the state and a hit rate that falls at a write point fail the check, each with the next step
+        (the last names the table whose writes rebuild). The subset is never a tuning target.
         sanitizer="thread" (or "address") runs the differential on the tiny database in an instrumented build
         (incremental, about 30 s) with every phase at `threads` threads; run it after touching concurrent code.
         Reports with a frame in the query's own directory fail; engine and substrate reports are counted as

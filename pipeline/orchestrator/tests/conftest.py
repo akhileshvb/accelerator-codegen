@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from accel_pipeline import gates
-from accel_pipeline.config import QuickTierConfig
+from accel_pipeline.config import PerformanceConfig, QuickTierConfig
 from accel_pipeline.data import CutDatasets
 from accel_pipeline.gates import GateResult
 
@@ -27,7 +27,7 @@ def config(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run([*GIT, "add", "-A"], cwd=root, check=True)
     subprocess.run([*GIT, "commit", "-qm", "base"], cwd=root, check=True)
-    return SimpleNamespace(repo_root=root, build_dir=tmp_path / "build", quick_tier=QuickTierConfig())
+    return SimpleNamespace(repo_root=root, build_dir=tmp_path / "build", quick_tier=QuickTierConfig(), performance=PerformanceConfig())
 
 
 class Gate:

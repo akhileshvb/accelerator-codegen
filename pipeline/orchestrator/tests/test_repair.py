@@ -1019,3 +1019,23 @@ def test_a_required_gate_that_fails_keeps_the_owner_it_named(world):
         run_with_repair(world.ctx(), attempt)
     assert stopped.value.reason.startswith("owner data:")
 
+
+def test_a_passing_sweep_that_is_too_slow_goes_back_to_the_agent_with_the_defect(world, monkeypatch):
+    from accel_pipeline import gates
+
+    slow = Failure(kind="code", stage="implementation", source="performance",
+                   summary="the sweep passed but is too slow: write path: 3% writes: 32% of the reads hit the accelerator",
+                   diagnosis=["Writes to lineitem are maintained by a rebuild"])
+    verdicts = [slow, None]
+    monkeypatch.setattr(gates, "performance_failure", lambda *a, **kw: verdicts.pop(0))
+    world.gate_script = [([GateResult("aux_exit", "pass", {})], None)] * 2
+    run_with_repair(world.ctx(), lambda: None, gates=["aux_exit"])
+    assert len(world.agent_messages) == 1 and "32% of the reads hit" in world.agent_messages[0]
+    assert "Writes to lineitem" in world.agent_messages[0] and len(world.gate_calls) == 2
+
+
+def test_the_performance_check_runs_only_after_a_gate_batch_that_ran_the_sweep(world, monkeypatch):
+    from accel_pipeline import gates
+
+    monkeypatch.setattr(gates, "performance_failure", lambda *a, **kw: pytest.fail("no sweep ran"))
+    run_with_repair(world.ctx(), lambda: None, gates=["aux_unit", "prims_tests"])
