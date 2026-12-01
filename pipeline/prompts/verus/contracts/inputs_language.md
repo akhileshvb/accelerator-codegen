@@ -35,7 +35,9 @@ Rules (sql2verus enforces them; `verus_check_inputs` shows its verdict):
   u8, DOUBLE -> u64 (its IEEE-754 bits, finite; the spec value is
   `verus_common::rel::f64_val`: sum exactly, round once). A row type without
   text is `#[repr(C)]` and passed as a slice (cheap); one with text is passed
-  column by column (a Vec of rows).
+  column by column (a Vec of rows). These are representations: a value's range
+  in the contract envelope is its SQL type's (SMALLINT within i16, INTEGER within
+  i32, BIGINT within i64), so an i64 field can rightly carry a narrower bound.
 * **NULL**: a column the schema does not declare NOT NULL (or PRIMARY KEY)
   may hold NULL, and NULL is inside the envelope: the kernel must handle it.
   Its field carries a flag `<field>__null` (nonzero: NULL, the value is then
