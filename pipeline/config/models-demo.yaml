@@ -77,16 +77,16 @@ stages:
   audit: luna
   architecture_audit: luna
   layer_critique: cheap
-  verus_spec_audit: luna
+  verus_spec_audit: sol
   verus_analysis: luna
   verus_critic: luna
-  verus_obligations_audit: luna
+  verus_obligations_audit: sol
   verus_tests: luna
   verus_glue: luna
-  verus_glue_audit: luna
+  verus_glue_audit: sol
   verus_kernel: sol
   verus_kernel_proofs: sol
   verus_kernel_fix: sol
   verus_kernel_advisor: sol
   verus_opt_worker: sol
-  verus_audit: luna
+  verus_audit: sol
