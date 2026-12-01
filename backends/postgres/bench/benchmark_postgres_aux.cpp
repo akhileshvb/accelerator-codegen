@@ -57,12 +57,20 @@ int main(int argc, char **argv) {
                  "blended_query_speedup,cold_start_accel_workload_us,setup_full_build_ms,accel_hit_rate,writes_executed,"
                  "duckdb_workload_us,accel_workload_us,num_queries,accel_fallback_reads,state_builds,"
                  "engine_ref_query_median_us,accel_hit_median_us\n";
-    // The reference's timings do not depend on the write frequency (the pool go to the accelerated side's connection
-    // only): the first point measures them, the others reuse them.
+    // The reference's read timings do not depend on the write frequency: the first point measures them, the others reuse
+    // them. The writes cost the reference's workload what they cost as plain SQL (no accelerator's triggers), measured once.
     std::vector<double> ref_samples;
-    double ref_workload_us = 0;
+    double ref_reads_us = 0, plain_write_us = 0;
     for (const int frequency : Frequencies(fallback_pct, explicit_frequency)) {
       const bool measure_reference = ref_samples.empty();
+      if (measure_reference && !pool.empty()) {
+        h::DatabaseCopy plain;
+        h::Connection connection(plain.Name());
+        h::ApplySuiteSetup(connection, entry);
+        connection.Exec("SET session_replication_role = replica");
+        const std::size_t sample = std::min<std::size_t>(pool.size(), 8);
+        for (std::size_t i = 0; i < sample; ++i) plain_write_us += TimedUs(connection, pool[i]) / sample;
+      }
       h::DatabaseCopy copy;
       h::Connection accelerated(copy.Name()), reference(copy.Name()), writer(copy.Name());
       h::ApplySuiteSetup(writer, entry);
@@ -91,7 +99,7 @@ int main(int argc, char **argv) {
       if (measure_reference) {
         const auto ref_start = driver::Clock::now();
         for (int i = 0; i < count; ++i) reference.Exec(sql.first);
-        ref_workload_us = driver::ElapsedUs(ref_start, driver::Clock::now());
+        ref_reads_us = driver::ElapsedUs(ref_start, driver::Clock::now());
       }
       unsigned long long writes = 0;
       double accel_workload_us = 0;
@@ -112,6 +120,7 @@ int main(int argc, char **argv) {
       const double measured = static_cast<double>(after.hit + after.rebuilt + after.fallback - before.hit - before.rebuilt - before.fallback);
       const double hits = static_cast<double>(after.hit - before.hit);
       const double ref_us = driver::Median(ref_samples), accel_us = driver::Median(accel_samples);
+      const double ref_workload_us = ref_reads_us + static_cast<double>(writes) * plain_write_us;
       const double speedup = accel_workload_us > 0 ? ref_workload_us / accel_workload_us : 0;
       const double cold_speedup = ref_workload_us / (build_ms * 1000.0 + accel_workload_us);
       const std::string suite = h::Env(("ACCEL_Q" + std::to_string(args.query) + "_BENCH_SUITE").c_str(), "default");
