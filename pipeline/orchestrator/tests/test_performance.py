@@ -105,14 +105,13 @@ def test_the_exit_check_passes_a_fast_sweep_and_a_run_without_a_summary(config):
     assert gates.performance_failure(config, WORKLOAD, 6, change_kind="audit") is None
 
 
-def test_a_late_regression_is_judged_at_the_points_both_sweeps_measured():
-    best = sweep(point(0, read=263.0), point(10, workload=134.0), point(15, workload=67.0))
-    drawn_otherwise = sweep(point(0, read=251.0), point(60, workload=3.0))  # a harsher write share: not comparable, not judged
-    assert regression_defect(drawn_otherwise, best, CFG) == ""
-    slower = sweep(point(0, read=120.0), point(10, workload=60.0), point(60, workload=3.0))
-    text = regression_defect(slower, best, CFG)
-    assert "0% writes reads 120.0x against 263.0x" in text and "10% writes workload 60.0x against 134.0x" in text
-    assert "60%" not in text and "best_kernel_snapshot" in text
+def test_a_late_regression_is_judged_on_the_read_only_point_the_only_one_comparable_across_sweeps():
+    best = sweep(point(0, read=263.0), point(1, workload=257.0))
+    noisy_writes = sweep(point(0, read=245.0), point(1, workload=74.0))  # one write in a hundred reads: noise, not judged
+    assert regression_defect(noisy_writes, best, CFG) == ""
+    text = regression_defect(sweep(point(0, read=120.0)), best, CFG)
+    assert "reads 120.0x faster" in text and "263.0x" in text and "best_kernel_snapshot" in text
+    assert regression_defect(sweep(point(0, read=120.0)), {}, CFG) == ""  # no best sweep on record
 
 
 def test_the_audit_fails_a_version_that_regressed_against_the_best_sweep_of_the_optimization(config):

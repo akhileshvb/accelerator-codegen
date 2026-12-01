@@ -157,22 +157,15 @@ def load_summary(art: Path) -> dict[str, Any]:
 
 
 def regression_defect(points: Points, best: Points, cfg: PerformanceConfig) -> str:
-    """The audited version measuring well below the best version measured during optimization ("" when it does not): at the
-    points both sweeps measured (the read-only point always; a write frequency only when both drew it), the speedup that
-    counts there (reads at 0%, the workload at a write share)."""
-    slow = []
-    for key, now in points.items():
-        before = best.get(key)
-        if before is None:
-            continue
-        axis = "query_only_speedup" if _freq(now) == 0 else "workload_speedup"
-        now_x, best_x = float(now.get(axis) or 0.0), float(before.get(axis) or 0.0)
-        if best_x > 0 and now_x < cfg.regression_share * best_x:
-            slow.append(f"{_freq(now)}% writes {'reads' if axis == 'query_only_speedup' else 'workload'} {now_x:.1f}x against {best_x:.1f}x")
-    if not slow:
-        return ""
-    return ("late regression: the audited version measures below the best version of the optimization stage at the same points ("
-            + "; ".join(slow) + "): the best version is saved in best_kernel_snapshot; find what regressed it, or restore it")
+    """The audited version reading well below the best version measured during optimization ("" when it does not). Only the
+    read-only point is comparable across sweeps: the write shares are drawn anew, and a workload at a low share is noise
+    (one write in a hundred reads); a write path that regressed shows as a hit rate that falls or a mix below the SQL."""
+    now = min((float(p.get("query_only_speedup") or 0.0) for p in read_only_points(points)), default=0.0)
+    before = max((float(p.get("query_only_speedup") or 0.0) for p in read_only_points(best)), default=0.0)
+    if before > 0 and now < cfg.regression_share * before:
+        return (f"late regression: the audited version reads {now:.1f}x faster than the engine's SQL, against {before:.1f}x for the best "
+                "version of the optimization stage (saved in best_kernel_snapshot): find what regressed it, or restore that version")
+    return ""
 
 _AXIS_PATH = {
     "write mix": "the maintenance path: which table's writes make reads fall back (the hit rate at the write points) or cost more than they touch",
