@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -364,6 +365,28 @@ inline void Compare(Connection &connection, const Entry &entry, const Tuple &val
     try { connection.Exec("ROLLBACK"); } catch (const std::exception &) {}
     throw;
   }
+}
+
+// fn(connection, i) for every i < count, on up to eight connections to `database` at a time; the first failure is thrown.
+template <typename Fn>
+inline void ForEachParallel(const std::string &database, std::size_t count, Fn fn) {
+  std::atomic<std::size_t> next{0};
+  std::mutex failure_mutex;
+  std::string failure;
+  std::vector<std::thread> workers;
+  for (std::size_t w = 0; w < std::min<std::size_t>(8, count); ++w)
+    workers.emplace_back([&] {
+      try {
+        Connection connection(database);
+        for (std::size_t i; (i = next++) < count;) fn(connection, i);
+      } catch (const std::exception &error) {
+        std::lock_guard<std::mutex> lock(failure_mutex);
+        failure = error.what();
+        next = count;
+      }
+    });
+  for (auto &worker : workers) worker.join();
+  Require(failure.empty(), failure);
 }
 
 inline int QueryArgument(int argc, char **argv, const char *usage) {

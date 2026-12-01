@@ -6,9 +6,9 @@ find_package(Threads REQUIRED)
 # TPC-H differential, parameter generality, and the shard workers' shared state
 # (hits across connections and under writes, read-after-commit, older snapshots,
 # aborts, TRUNCATE, concurrency, killed backends, worker restarts).
-accel_add_backend_exe(postgres test_postgres_tpch_fuzz backends/postgres/tests/tpch/test_postgres_tpch_fuzz.cpp)
-accel_add_backend_exe(postgres test_postgres_tpch_params backends/postgres/tests/tpch/test_postgres_tpch_params.cpp)
-accel_add_backend_exe(postgres test_postgres_shared_state backends/postgres/tests/tpch/test_postgres_shared_state.cpp)
+accel_add_backend_exe(postgres test_postgres_tpch_fuzz backends/postgres/reference/tests/test_postgres_tpch_fuzz.cpp)
+accel_add_backend_exe(postgres test_postgres_tpch_params backends/postgres/reference/tests/test_postgres_tpch_params.cpp)
+accel_add_backend_exe(postgres test_postgres_shared_state backends/postgres/reference/tests/test_postgres_shared_state.cpp)
 target_link_libraries(test_postgres_shared_state PRIVATE Threads::Threads)
 
 # These link libaccelerator_codegen for the query catalog.  Its per-query code registers kernels and calls
