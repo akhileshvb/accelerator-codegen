@@ -95,6 +95,20 @@ def test_builder_exports_a_standalone_single_commit_tree(tmp_path):
     assert _git(dest, "status", "--porcelain").strip() == ""
 
 
+def test_the_library_flag_ships_the_primitives_instead_of_the_skeleton(tmp_path):
+    repo = _toy_repo(tmp_path)
+    (repo / "accelerators/prims/README.md").write_text("the repo's catalogue\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "catalogue")
+    dest = tmp_path / "clean"
+    subprocess.run([str(CLEAN_TREE / "make_clean_tree.sh"), str(repo), str(dest)], check=True, capture_output=True,
+                   env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": "/dev/null", "CLEAN_TREE_LIBRARY": "1"})
+    kept = set(_git(dest, "ls-files").split())
+    assert {"accelerators/prims/old_map.hpp", "accelerators/prims/README.md"} <= kept
+    assert (dest / "accelerators/prims/README.md").read_text() == "the repo's catalogue\n"
+    assert "backends/acme/api/host.hpp" not in kept
+
+
 def test_leakage_gate_finds_each_kind_of_reference(tmp_path):
     repo = _toy_repo(tmp_path)
     findings, _, _ = check_leakage.run(repo)
