@@ -25,6 +25,7 @@ import yaml
 
 from accel_pipeline.config import (
     PipelineConfig,
+    gates_dir_for_query,
     load_query_analysis,
     pipeline_root,
     query_artifacts_dir,
@@ -32,6 +33,7 @@ from accel_pipeline.config import (
     resolve_optimization_edit_paths,
     resolve_workload_paths,
 )
+from accel_pipeline.gates import PROFILE_CACHE_FILE
 from accel_pipeline.optimization.bench import (
     RECOMMENDED_PHASES,
     WORK_COUNT_KEYS,
@@ -322,7 +324,8 @@ _STRATEGY_HELP = {
     STRATEGY_LOW_LEVEL: "a low-level vectorization/layout change (SIMD with a scalar fallback, branch-free predicates, compact columnar layout, prefetch, no allocation or indirection in the hot loop)",
 }
 DEFAULT_MIN_READ_SPEEDUP = 20.0
-DEFAULT_REQUIRED_ATTEMPTS = 8  # profile-guided, distinct trials before any saturation claim is honored
+DEFAULT_REQUIRED_ATTEMPTS = 4  # profile-guided, distinct trials before any saturation claim is honored
+DEFAULT_HOT_SHARE = 15.0  # a function with this share of a profile's samples, or more, must have been attacked or shown to be at its floor
 REDESIGN_HINT = (
     "If the profile shows the state itself is the problem (the read visits too much state, or the layout "
     "defeats SIMD), redesign it in this stage: a strategy=structural trial with a design_revision; it must "
@@ -355,6 +358,7 @@ def early_stop_config(pipeline_config: Any) -> dict[str, Any]:
         "enabled": bool(cfg.get("enabled", True)),
         "saturation_min_read_speedup": float(cfg.get("saturation_min_read_speedup", DEFAULT_MIN_READ_SPEEDUP)),
         "saturation_required_attempts": int(cfg.get("saturation_required_attempts", DEFAULT_REQUIRED_ATTEMPTS)),
+        "saturation_hot_share": float(cfg.get("saturation_hot_share", DEFAULT_HOT_SHARE)),
     }
 
 
@@ -393,6 +397,50 @@ def missing_saturation_work(trials: list[dict[str, Any]], required: int) -> list
     return missing
 
 
+_PROFILE_ROW = re.compile(r"^\s*(?P<pct>\d+(?:\.\d+)?)%\s+\[(?P<bucket>own_code|substrate_or_backend)\]\s+(?P<symbol>.+?)\s*$")
+
+
+def hot_functions(art: Path, share: float) -> list[str]:
+    """The accelerator's functions (own code or the library it links) with at least `share` percent of the samples of the
+    read or the write path in the last run_profile (the profile of the current code; empty when there is none)."""
+    try:
+        result = json.loads(json.loads((gates_dir_for_query(art) / PROFILE_CACHE_FILE).read_text(encoding="utf-8"))["result"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    hot: list[str] = []
+    for path in ("read_path", "write_path"):
+        for line in result.get(path) or []:
+            row = _PROFILE_ROW.match(line)
+            if row and float(row["pct"]) >= share and (name := function_name(row["symbol"])) not in hot:
+                hot.append(name)
+    return hot
+
+
+def function_name(symbol: str) -> str:
+    """The function a profile row names, without its arguments, template arguments and namespaces."""
+    return re.split(r"[(<]", symbol.strip(), maxsplit=1)[0].split("::")[-1].strip().lower()
+
+
+def unattacked(hot: list[str], trials: list[dict[str, Any]]) -> list[str]:
+    """The hot functions no profile-guided trial named as its hot spot."""
+    spots = " ".join(str(t.get("hot_spot", "")).lower() for t in trials)
+    return [name for name in hot if name and name not in spots]
+
+
+def saturation_evidence_gaps(art: Path, payload: dict[str, Any] | None, share: float) -> list[str]:
+    """What a saturation claim still lacks to show the hot path is at its floor: every function the profile puts at
+    `share` percent has been attacked by a trial, and the claim says why the remaining time is unavoidable."""
+    hot = hot_functions(art, share)
+    gaps = []
+    if missed := unattacked(hot, recall(art, "trial")):
+        gaps.append(f"a trial that targets the profile's hot function(s) {', '.join(missed)} (each holds at least {share:g}% of the samples "
+                    "and no trial named it as its hot spot)")
+    if hot and not str((payload or {}).get("floor_evidence") or "").strip():
+        gaps.append("`floor_evidence` in the claim: for each of " + ", ".join(hot) + ", why its remaining time is unavoidable "
+                    "(bytes touched per read against memory bandwidth, instructions per unit against the minimum, the fixed per-call cost)")
+    return gaps
+
+
 def judge_saturation_claim(pipeline_config: Any, art: Path, payload: dict[str, Any] | None) -> tuple[str, str, dict[str, Any]]:
     """Decide an OPTIMIZATION_SATURATED claim: (HONOR | REJECT naming what is missing | REANALYZE, detail, config)."""
     cfg = early_stop_config(pipeline_config)
@@ -406,6 +454,8 @@ def judge_saturation_claim(pipeline_config: Any, art: Path, payload: dict[str, A
         where = (f"read speedup over the engine's own SQL is {speedup:.2f}x, below the {floor:g}x floor; " if below_floor
                  else "not saturated yet (reads, writes and the state build all still count); ")
         return REJECT, where + "still to do: " + "; ".join(missing) + ". " + REDESIGN_HINT, cfg
+    if gaps := saturation_evidence_gaps(art, payload, cfg["saturation_hot_share"]):
+        return REJECT, "the hot path is not shown to be at its floor; still to do: " + "; ".join(gaps), cfg
     if not below_floor:
         return HONOR, reason, cfg
     if (art / REANALYSIS_MARKER_FILE).exists():

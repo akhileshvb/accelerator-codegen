@@ -6,6 +6,8 @@
 
 **Push both axes at SF3000: fast reads and cheap maintenance, from copy-on-write state, correctly.** The accept score is `read_only^0.75 * write_mix^0.25`: read-only speedup at 0% writes, and workload speedup over sampled write mixes (re-sampled every attempt). A read win that deepens the write cliff loses.
 
+**Weakest point first.** Each attempt message names the weakest point of the best measured version (the worst write-mix point with its hit rate, then the cold start, then the reads) and its path; aim there. The first attempts are structural moves (state organization, partitioning, maintenance strategy, read path); fine tuning (SIMD, layout, prefetch) comes once the structure is right. The stage ends when `consecutive_fail_stop` attempts in a row keep no gain, so every attempt counts: a measured gain is kept, anything else is reverted, and the best measured version is the one that ships.
+
 **Read floor: 20x over the engine's own SQL for the same binding.** Below it, saturation is refused: profile, then attack the hot spot (structural redesign of the state, or SIMD/layout work) until reads clear 20x.
 
 1. **Low-level execution** on the read, build and maintain paths, driven by the profile: SIMD inner loops (AVX-512/AVX2 with a scalar fallback), cache-conscious layouts, branch-free predicates, prefetch, no per-row allocation, fused passes. Guide: `pipeline/prompts/shared/low_level_execution.md`.
@@ -55,7 +57,7 @@ Optimizations do not trade away generality: keep `hard_guidelines.md` §4, the s
 ```
 
 2. **Patch phase.** Rewrite whole files for coordinated changes, patch for local ones; bump encode/decode version constants when the blob layout changes. No grep/edit switching: implement, iterate with `quick_check` until it passes with no projected-write-cost failure (the heavy gates are refused before, and a gate is requested once, not used to debug), then end with the hypothesis JSON, a short summary and **`HYPOTHESIS_PATCH_COMPLETE`**.
-3. If impossible: `{"status": "cannot_test", "reason": "..."}` and `CANNOT_TEST`. If both axes are exhausted (not while write-mix is collapsed or a clear redesign remains): `OPTIMIZATION_SATURATED` with a JSON reason. Below the read-speedup floor it is honored only after profile-guided, distinct trials including one `structural` and one `low_level`.
+3. If impossible: `{"status": "cannot_test", "reason": "..."}` and `CANNOT_TEST`. If both axes are exhausted (not while write-mix is collapsed or a clear redesign remains): `OPTIMIZATION_SATURATED` with a JSON reason and `floor_evidence` (for each function holding 15% or more of the profile's samples, why its remaining time is unavoidable; each such function must also have been a trial's target). Below the read-speedup floor it is honored only after profile-guided, distinct trials including one `structural` and one `low_level`.
 
 {{measurement_trust}}
 

@@ -60,6 +60,7 @@ from accel_pipeline.optimization.bench import (
     run_multi_sample_benchmark,
     score_metrics,
 )
+from accel_pipeline.performance import attempt_focus
 from accel_pipeline.pack import format_seed_pointer, lease_note, noise_warning
 from accel_pipeline.prompts import (
     analysis_for_optimization,
@@ -261,6 +262,23 @@ def restore_best_kernel(pipeline_config, workload, query) -> dict[str, Any] | No
     manifest = json.loads((dest / MANIFEST_NAME).read_text(encoding="utf-8"))
     restored = _restore_files(pipeline_config.repo_root, [e["repo_rel"] for e in manifest.get("files", []) if e.get("repo_rel")], dest)
     return {**manifest, "restored_files": restored} if restored else None
+
+
+def restore_best_valid_tree(pipeline_config, workload, query) -> list[str]:
+    """The tree is the best valid version when the stage ends: an experimental chain or an interrupted attempt may have left
+    it elsewhere. Returns the files put back."""
+    art = _art(pipeline_config, workload, query)
+    best, saved = load_best_valid_baseline(art), art / "best_valid_baseline_snapshot"
+    root = pipeline_config.repo_root
+    drifted = [rel for rel in best.get("checkpoint_files") or []
+               if (saved / rel).is_file() and (not (root / rel).is_file() or (root / rel).read_bytes() != (saved / rel).read_bytes())]
+    if not drifted:
+        return []
+    restored = _restore_files(root, drifted, saved)
+    rebuild_workload_targets(pipeline_config, workload, query)
+    append_experiment_log(root, query, f"- optimization ended away from its best valid version ({best.get('attempt_id', '?')}); "
+                          f"restored {', '.join(restored)}", workload=workload)
+    return restored
 
 
 def rebuild_workload_targets(pipeline_config, workload, query) -> bool:
@@ -717,13 +735,15 @@ def save_context_packet(pipeline_config: PipelineConfig, workload: dict[str, Any
 
 def attempt_message(
     *, optimization_iter: int, attempt: int, feedback: str = "", experimental_summary: str = "", context_markdown: str = "",
-    bootstrap_markdown: str = "", workload_guidance: str = "", phase: str = "attempt",
+    bootstrap_markdown: str = "", workload_guidance: str = "", phase: str = "attempt", focus: str = "",
 ) -> str:
     """The user message of an attempt turn. The persistent worker has its context in its session and gets the
     previous candidate's verdict; a hypothesis/patch turn gets the sources and the context packet inline."""
     if phase == "worker":
         parts = [f"Optimization iter {optimization_iter}, attempt {attempt}.",
                  "Inspect, patch, build, test, and quick-benchmark before signaling CANDIDATE_READY."]
+        if focus:
+            parts += ["", "## Where to aim", focus]
         if feedback.strip():
             parts += ["", "## Prior gate feedback", feedback.strip()]
         if experimental_summary.strip():
@@ -736,6 +756,7 @@ def attempt_message(
         "attempt": f"Hypothesize, implement, then end with `{PATCH_COMPLETE}` in one short session.\n",
     }[phase]
     guidance = f"\n\n## Workload guidance\n{workload_guidance}\n" if workload_guidance else ""
+    guidance += f"\n\n## Where to aim\n{focus}\n" if focus else ""
     experimental = f"\n\n## Experimental branch diagnostic summary\n{experimental_summary}\n" if experimental_summary else ""
     return (f"Optimization iter {optimization_iter}, attempt {attempt}.\n{note}"
             "Sources are bootstrapped below — do not try to read files during patch phase.\n"
@@ -1198,17 +1219,22 @@ class _Iteration:
         message = lambda phase: attempt_message(  # noqa: E731
             optimization_iter=self.iteration, attempt=attempt, context_markdown=context, bootstrap_markdown=bootstrap,
             workload_guidance=str(self.workload.get("optimization_guidance", "") or "").strip(),
-            experimental_summary=experimental_summary, phase=phase)
+            experimental_summary=experimental_summary, phase=phase, focus=self.aim(attempt))
         if (self.workload.get("optimization") or {}).get("two_phase_hypothesis_patch") is False:
             return _single_turn(self, message("attempt"))
         hypo = _hypothesis_turn(self, attempt, message("hypothesis"))
         return hypo if hypo.status != "ready" else _patch_turn(self, message("patch"), hypo.hypothesis or {})
 
+    def aim(self, attempt: int) -> str:
+        """Where the attempt aims, from the best measured point of the baseline (see performance.attempt_focus)."""
+        points = (self.baseline.median_metrics if self.baseline else {}).get("by_write_frequency_pct") or {}
+        return attempt_focus(points, attempt, self.cfg.performance)
+
     def _worker_candidate(self, attempt: int, experimental_summary: str) -> Candidate:
         worker = self.worker
         worker.optimization_iter, worker.attempt = self.iteration, attempt
         message = attempt_message(optimization_iter=self.iteration, attempt=attempt, feedback=self.feedback,
-                                  experimental_summary=experimental_summary, phase="worker")
+                                  experimental_summary=experimental_summary, phase="worker", focus=self.aim(attempt))
         self.feedback = ""
         retries, max_retries = 0, self.cfg.repair.provider_retries
         while True:  # soft-retry provider flakes on the same attempt slot, so a disconnect does not burn the attempt budget
@@ -1414,6 +1440,11 @@ class _Iteration:
                     stop = self.settle(attempt, cand.hypothesis, gated)
             if stop:
                 break
+        if self.fails >= self.fail_stop:
+            note = (f"- iter {self.iteration}: optimization plateau: {self.fails} attempts in a row without a kept gain "
+                    f"(optimization.consecutive_fail_stop); the best valid version stands")
+            _log(note[2:])
+            append_experiment_log(cfg.repo_root, query, note, workload=workload)
         return self.last_result
 
 
@@ -1515,6 +1546,9 @@ def run(
                 before = best()
                 process_aux_bench_after_gates(pipeline_config.repo_root, query, iteration=iteration, change_kind="optimization", workload=workload)
                 improved = best() > before
+                if improved:  # the tree the gate batch measured is the best measured version: rollbacks and the audit's baseline are this one
+                    snapshot_best_kernel(pipeline_config, workload, query, iteration=iteration, change_kind="optimization",
+                                         speedup_median=float(read_json(bench_summary_path(pipeline_config.repo_root, query, workload)).get("read_only_query_speedup") or 0.0))
             else:
                 improved = bool(process_base_bench_after_gates(pipeline_config.repo_root, query, workload, iteration=iteration,
                                                                change_kind="optimization").get("improved"))
@@ -1533,6 +1567,8 @@ def run(
     finally:
         if worker is not None:
             worker.close()
+    if not dry_run:
+        restore_best_valid_tree(pipeline_config, workload, query)
     ledger.clear()
     return last_result
 
