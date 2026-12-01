@@ -274,7 +274,7 @@ def test_quick_check_builds_runs_smoke_then_differential(repo):
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert calls[:2] == ["up", "load workloads/tpch/schema.sql"]
     assert calls[2] == "build aux_unit_bin diff_bin bench_aux"
-    assert calls[3:] == ["run aux_unit_bin", "run diff_bin 5"]
+    assert calls[3:] == ["info", "run aux_unit_bin", "run diff_bin 5"]  # info: is the engine embedded (its test database)
     passed = result(gj, "quick_check")
     assert passed["status"] == "pass" and passed["engine_instance"] and passed["engine_state_dir"]  # what the measurements run in
 
@@ -284,13 +284,13 @@ def test_quick_check_builds_and_runs_the_agents_own_targets(repo):
                                env_extra={"ACCEL_GATE_NAME": "quick_check", "ACCEL_QUICK_TARGETS": "my_test other_test", "ACCEL_AUX_THREADS": "1"})
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert calls[2] == "build aux_unit_bin diff_bin bench_aux my_test other_test"
-    assert calls[3:] == ["run aux_unit_bin", "run my_test", "run other_test", "run diff_bin 5"]
+    assert calls[3:] == ["info", "run aux_unit_bin", "run my_test", "run other_test", "run diff_bin 5"]
 
 
 def test_quick_check_without_the_differential(repo):
     _, calls, *_ = run_gate(repo, "run_aux_quick_check.sh", "5",
                             env_extra={"ACCEL_GATE_NAME": "quick_check", "ACCEL_QUICK_DIFFERENTIAL": "0"})
-    assert calls[2:] == ["build aux_unit_bin bench_aux", "run aux_unit_bin"]
+    assert calls[2:] == ["build aux_unit_bin bench_aux", "info", "run aux_unit_bin"]
 
 
 def test_a_sanitizer_check_builds_and_runs_only_the_differential_and_the_agents_targets(repo):
@@ -326,7 +326,7 @@ def test_a_failing_build_stops_the_quick_check_before_any_run(repo):
 
 def test_quick_check_makes_the_benchmarks_test_database_when_the_build_dir_has_none(repo):
     (repo / "build-release" / "test_dbs" / "tpch_test.db").unlink()
-    proc, calls, _, _, _ = run_gate(repo, "run_aux_quick_check.sh", "5")
+    proc, calls, _, _, _ = run_gate(repo, "run_aux_quick_check.sh", "5", env_extra={"FAKE_EMBEDDED": "true"})
     assert proc.returncode == 0, proc.stdout + proc.stderr
     runs = [c for c in calls if c.startswith("run ")]
     assert "-R ^tpch_test_db_fixture$" in runs[0] and runs[1] == "run aux_unit_bin"
