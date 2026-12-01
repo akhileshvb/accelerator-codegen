@@ -15,7 +15,9 @@ below. Check:
 * grouping keys, aggregates (COUNT/SUM/AVG/MIN/MAX, DISTINCT), HAVING;
 * the output: columns, ORDER BY (direction, ties), LIMIT, text comparison
   (byte order);
-* parameters ($n) and their types.
+* parameters ($n) and their types. A parameter is never NULL unless the workload declares it `nullable`: the host
+  refuses a NULL argument for the others, so their `Params` field rightly has no NULL value. A declared nullable
+  parameter is an `Option` in `Params`, and its NULL must follow three-valued logic.
 
 A floating-point aggregate (SUM/AVG over a DOUBLE) has no single SQL result:
 the engine's value depends on the order it adds the rows in (threads, plan).
