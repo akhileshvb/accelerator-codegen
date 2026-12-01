@@ -1,18 +1,29 @@
 #include "backends/postgres/tests/harness/common.hpp"
 
+
 namespace {
 namespace h = accelerator_codegen::postgres_harness;
 using h::Connection;
 using h::Rows;
 using h::Tuple;
 
-std::string Fingerprint(Connection &connection, const std::string &sql) {
-  std::string out;
-  for (const auto &row : connection.Exec(sql)) {
-    for (const auto &cell : row) out += cell + '\x1f';
-    out += '\x1e';
-  }
-  return out;
+struct Answer {
+  std::string fingerprint;
+  std::size_t rows = 0;
+};
+
+// The reference answers of all `references` (the data does not change meanwhile).
+std::vector<Answer> Answers(const std::string &database, const std::vector<std::string> &references) {
+  std::vector<Answer> answers(references.size());
+  h::ForEachParallel(database, references.size(), [&](Connection &connection, std::size_t i) {
+    const auto rows = connection.Exec(references[i]);
+    for (const auto &row : rows) {
+      for (const auto &cell : row) answers[i].fingerprint += cell + '\x1f';
+      answers[i].fingerprint += '\x1e';
+    }
+    answers[i].rows = rows.size();
+  });
+  return answers;
 }
 
 void WriteSuiteReport(bool ok, std::size_t checks, const std::vector<std::size_t> &tuple_rows,
@@ -73,31 +84,33 @@ int main(int argc, char **argv) {
       if (!validate) {
         h::Compare(reader, entry);
         ++checks;
-        for (std::size_t i = 0; i < tuples.size(); ++i) {
-          h::Compare(reader, entry, tuples[i], "suite tuple " + std::to_string(i + 1));
-          ++checks;
-        }
+        h::ForEachParallel(copy.Name(), tuples.size(), [&](Connection &connection, std::size_t i) {
+          h::Compare(connection, entry, tuples[i], "suite tuple " + std::to_string(i + 1));
+        });
+        checks += tuples.size();
       }
-      for (const auto &sql : references) {
-        tuple_rows.push_back(reader.Exec(sql).size());
+      auto before = Answers(copy.Name(), references);
+      for (const auto &answer : before) {
+        tuple_rows.push_back(answer.rows);
         if (validate) ++checks;
       }
       for (const auto &txn : h::SuiteTransactions(entry)) {
         const auto sql = h::ReadFile(txn);
-        std::vector<std::string> before;
-        for (const auto &reference : references) before.push_back(Fingerprint(reader, reference));
         if (validate) {  // applies, rolls back, applies again
           writer.Exec("BEGIN");
           writer.Exec(sql);
           writer.Exec("ROLLBACK");
         }
         ApplyTransaction(writer, sql);
+        if (!validate)
+          h::ForEachParallel(copy.Name(), references.size(), [&](Connection &connection, std::size_t i) {
+            h::Compare(connection, entry, tuples.empty() ? Tuple{} : tuples[i], "after " + txn.filename().string());
+          });
+        const auto after = Answers(copy.Name(), references);
         std::size_t changed = 0;
-        for (std::size_t i = 0; i < references.size(); ++i) {
-          if (!validate) h::Compare(reader, entry, tuples.empty() ? Tuple{} : tuples[i], "after " + txn.filename().string());
-          changed += before[i] != Fingerprint(reader, references[i]);
-        }
+        for (std::size_t i = 0; i < references.size(); ++i) changed += before[i].fingerprint != after[i].fingerprint;
         txn_effects.emplace_back(txn.filename().string(), changed);
+        before = after;
         checks += validate ? 1 : references.size();
       }
       WriteSuiteReport(true, checks, tuple_rows, txn_effects, "");
