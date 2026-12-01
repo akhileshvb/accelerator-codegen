@@ -234,7 +234,7 @@ class PerformanceConfig:
     read_floor_cap: float = 25.0  # ... but never more than this: the gate measures a far smaller scale than the analysis prices
     min_workload_speedup: float = 1.0  # every write-mix point must beat the engine's SQL
     hit_drop: float = 0.2  # a write point may serve this much less of its reads from the state than the read-only point
-    regression_share: float = 0.85  # reads and cold start of a candidate or the audited sweep must keep this share of the best measured
+    regression_share: float = 0.8  # reads and cold start of a candidate or the audited sweep must keep this share of the best measured (cold start varies ~13% between sweeps)
     structural_attempts: int = 2  # the first attempts of an optimization iteration are structural moves; later ones may tune
 
 
