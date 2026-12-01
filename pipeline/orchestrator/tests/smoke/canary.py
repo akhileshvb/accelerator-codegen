@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         fixture = smoke.read_fixture(args.workload, "fixture.json")
         env = smoke.run_inputs(args.engine, fixture)
         key = api_key()
-        work = args.work or CANARY_HOME / "runs" / time.strftime("%Y%m%d-%H%M%S")
+        work = args.work or CANARY_HOME / "runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
         if args.resume:
             tree = work / "tree"
             replace_tracked(tree, base_tree(args, fixture, env))

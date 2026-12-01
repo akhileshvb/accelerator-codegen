@@ -341,7 +341,7 @@ def new_run_dir() -> Path:
     earlier = sorted(runs.iterdir()) if runs.is_dir() else []
     for old in earlier[:max(0, len(earlier) - (KEEP_RUNS - 1))]:
         shutil.rmtree(old, ignore_errors=True)
-    return runs / time.strftime("%Y%m%d-%H%M%S")
+    return runs / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"  # runs started in the same second do not collide
 
 
 def run_case(args, fixture: dict, env: dict[str, str], name: str | None) -> int:
