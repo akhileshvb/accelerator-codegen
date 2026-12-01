@@ -144,7 +144,8 @@ cmd_load() { # schema.sql [constraints.sql]
   local schema="$1" constraints="${2:-}" key template
   : "${ACCEL_DATASET_DIR:?}"
   ensure_db
-  if [[ "$(cat "${STATE}/loaded" 2>/dev/null)" == "${ACCEL_DATASET_DIR}" ]]; then
+  # loaded: this dataset into this database (a resumed run names its instance anew over the old data directory)
+  if [[ "$(cat "${STATE}/loaded" 2>/dev/null)" == "${ACCEL_DATASET_DIR} ${DB}" ]]; then
     return 0
   fi
   key="$(load_key "${schema}" "${constraints}")"
@@ -165,7 +166,7 @@ cmd_load() { # schema.sql [constraints.sql]
     docker start "${NAME}" >/dev/null
     wait_ready
   fi
-  echo "${ACCEL_DATASET_DIR}" >"${STATE}/loaded"
+  echo "${ACCEL_DATASET_DIR} ${DB}" >"${STATE}/loaded"
 }
 
 cmd_build() { # [target...]
