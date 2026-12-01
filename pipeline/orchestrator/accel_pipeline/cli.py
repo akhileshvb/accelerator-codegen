@@ -62,6 +62,7 @@ from accel_pipeline.runlog import (
     load_or_create,
     log_event,
     log_pipeline_summary,
+    run_summary,
     PipelineState,
     STAGES,
     state_path,
@@ -501,6 +502,7 @@ def _run_main(argv: list[str] | None = None) -> int:
     state.stage = STAGES[-1]
     state.save(state_path(repo_root, query, args.workload, pipeline_config.engine_name))
     log_pipeline_summary(repo_root, query, workload)
+    print(run_summary(repo_root, query, workload), file=sys.stderr)
     print("pipeline complete", file=sys.stderr)
     return 0
 
