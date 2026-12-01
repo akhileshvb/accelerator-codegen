@@ -4,6 +4,7 @@
 # overlaid, and committed to a fresh repository (one commit: the baseline that the primitives
 # additions-only gate diffs against).
 #
+# CLEAN_TREE_LIBRARY=1 keeps the primitives library (accelerators/prims) of the source instead of the empty skeleton.
 # usage: make_clean_tree.sh <src-repo> <dest-dir> [rev]      (dest-dir must not exist)
 set -euo pipefail
 SRC="${1:?usage: make_clean_tree.sh <src-repo> <dest-dir> [rev]}"
@@ -16,7 +17,7 @@ mkdir -p "${DEST}"
 DEST="$(cd "${DEST}" && pwd)"
 git -C "${SRC}" archive "${REV}" | tar -x -C "${DEST}"
 
-python3 "${DEST}/pipeline/clean_tree/manifest.py" prune "${DEST}"
+python3 "${DEST}/pipeline/clean_tree/manifest.py" prune "${DEST}" ${CLEAN_TREE_LIBRARY:+--library}
 
 cd "${DEST}"
 git init -q
