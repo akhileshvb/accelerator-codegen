@@ -33,7 +33,7 @@
   "dismissed_check": {
     "about": "the agent sees its quick_check fail, calls it a budget matter and ends its turn; the exit batch's quick_check catches it",
     "expect": [
-      "\\[tool quick_check\\].*differential failed",
+      "\\[tool quick_check\\].*(differential failed|rebuild the state)",
       "\\[agent\\] the check failed",
       "\\[repair\\] code failure in gate:quick_check; round 1"
     ],
