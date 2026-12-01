@@ -75,7 +75,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{24,
      ") ORDER BY n.value DESC LIMIT 1",
      {{core::AuxValue::Null(core::AuxType::Int64), core::AuxValue::Null(core::AuxType::String)}},
      101,
-     true,
      BuildSecEdgarQ24Probe,
      core::kSecEdgarQ24CostModel,
      "SELECT n.tag, n.version, COUNT(*) AS cnt, SUM(n.value) AS total FROM num n "

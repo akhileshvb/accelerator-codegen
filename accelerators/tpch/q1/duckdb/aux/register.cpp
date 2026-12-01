@@ -76,7 +76,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{1,
      "ORDER BY l_orderkey, l_linenumber LIMIT 1",
      {{core::AuxValue::Of(core::AuxType::Int64, int64_t{90})}},
      1,
-     false,
      BuildTpchQ1Probe,
      core::kTpchQ1CostModel,
      "SELECT l_returnflag, l_linestatus, "

@@ -91,7 +91,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{6,
      {{core::AuxValue::Null(core::AuxType::Int64), core::AuxValue::Null(core::AuxType::String),
        core::AuxValue::Null(core::AuxType::String)}},
      1,
-     false,
      BuildSecEdgarQ6Probe,
      core::kSecEdgarQ6CostModel,
      "SELECT s.name, p.stmt, n.tag, p.plabel, SUM(n.value) AS total_value, COUNT(*) "

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "backends/postgres/api/catalog/query_catalog.hpp"
+#include "eval/harness/suite.hpp"
 
 #ifndef ACCEL_BENCHMARK_NAME
 #define ACCEL_BENCHMARK_NAME ""
@@ -94,6 +95,21 @@ public:
     }
     PQclear(result);
     return rows;
+  }
+
+  // The output column names of the query `sql`.
+  Tuple ColumnNames(const std::string &sql) {
+    PGresult *result = PQexec(conn_, ("SELECT * FROM (" + sql + ") AS q LIMIT 0").c_str());
+    const auto status = PQresultStatus(result);
+    if (status != PGRES_TUPLES_OK) {
+      const std::string message = PQresultErrorMessage(result);
+      PQclear(result);
+      throw std::runtime_error("SQL failed: " + message + "\n" + sql.substr(0, 400));
+    }
+    Tuple names;
+    for (int j = 0; j < PQnfields(result); ++j) names.push_back(PQfname(result, j));
+    PQclear(result);
+    return names;
   }
 
   // The declared argument types, in order, of the SQL function `name` (of its longest signature).
@@ -350,7 +366,8 @@ inline void RequireEqual(const Rows &expected, const Rows &actual, const std::st
   }
 }
 
-// The reference answer and the accelerated one at one snapshot.
+// The reference answer and the accelerated one at one snapshot. The comparison follows the query's SQL: rows in any order
+// when it has no ORDER BY, and, under an ORDER BY ... LIMIT, any of the rows that tie at the cut.
 inline void Compare(Connection &connection, const Entry &entry, const Tuple &values = {},
                     const std::string &label = "differential") {
   const auto sql = SqlPair(connection, entry, values);
@@ -359,8 +376,13 @@ inline void Compare(Connection &connection, const Entry &entry, const Tuple &val
   try {
     const auto expected = connection.Exec(sql.first);
     const auto actual = connection.Exec(sql.second);
+    const auto ordering = suite::MakeOrdering(sql.first, [&] { return connection.ColumnNames(sql.first); });
+    const int verdict = suite::CompareOrdered(ordering, actual, expected, [&] { return connection.Exec(ordering.unlimited_sql); });
     connection.Exec("COMMIT");
-    RequireEqual(expected, actual, label);
+    if (verdict != 0) {
+      RequireEqual(expected, actual, label);  // the exact report of the difference
+      throw std::runtime_error(label + ": the answers differ");
+    }
   } catch (...) {
     try { connection.Exec("ROLLBACK"); } catch (const std::exception &) {}
     throw;

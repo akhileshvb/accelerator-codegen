@@ -46,6 +46,7 @@ stage_providers:
 # unset stages use the model's default.  Reviews run Sonnet 5 at `low` (the critic at `medium`): their material is
 # inlined in the prompt, and they answer one question each.
 stage_reasoning_effort:
+  analysis_critic: medium   # re-measures one analysis and answers a checklist; the author keeps the model's default effort
   verus_spec_audit: low
   verus_critic: medium   # judges scale (SF3000 estimates) before hours of kernel work
   verus_obligations_audit: low

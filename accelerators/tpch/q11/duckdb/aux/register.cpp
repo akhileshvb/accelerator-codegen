@@ -76,7 +76,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{11,
      {{core::AuxValue::Of(core::AuxType::String, std::string{"ROMANIA"}),
        core::AuxValue::Of(core::AuxType::Double, 0.0001)}},
      1,
-     false,
      BuildTpchQ11Probe,
      core::kTpchQ11CostModel,
      "SELECT ps_partkey, SUM(ps_supplycost * ps_availqty) AS value "

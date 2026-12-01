@@ -73,7 +73,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{6,
        core::AuxValue::Of(core::AuxType::Double, 0.03),
        core::AuxValue::Of(core::AuxType::Double, 25.0)}},
      1,
-     false,
      BuildTpchQ6Probe,
      core::kTpchQ6CostModel,
      "SELECT SUM(l_extendedprice * l_discount) AS revenue "

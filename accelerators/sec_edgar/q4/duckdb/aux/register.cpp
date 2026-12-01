@@ -86,7 +86,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{4,
      {{core::AuxValue::Null(core::AuxType::Int64), core::AuxValue::Null(core::AuxType::Int64),
        core::AuxValue::Null(core::AuxType::String), core::AuxValue::Null(core::AuxType::String)}},
      1,
-     false,
      BuildSecEdgarQ4Probe,
      core::kSecEdgarQ4CostModel,
      "SELECT s.sic, t.tlabel, p.stmt, COUNT(DISTINCT s.cik) AS num_companies, "

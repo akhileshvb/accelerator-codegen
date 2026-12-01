@@ -46,7 +46,7 @@ bool IsRollbackTransaction(const std::filesystem::path &path) {
 std::vector<std::string> ReferenceSqls(const engine::SharedQueryCatalogEntry &entry,
                                        const std::vector<std::vector<std::string>> &tuples) {
   std::vector<std::string> sqls;
-  if (tuples.empty()) sqls.push_back(entry.base_sql ? entry.base_sql : "");
+  if (tuples.empty()) sqls.push_back(h::SqlPair(entry).first);  // the catalog's default arguments bound: base_sql still holds its $n
   for (const auto &tuple : tuples)
     sqls.push_back(entry.fallback_sql ? h::BindSql(entry.fallback_sql, tuple) : entry.base_sql);
   return sqls;
@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
         }
         for (const auto &txn : h::SuiteTransactions()) {
           std::vector<std::string> before;
-          for (const auto &sql : references) before.push_back(ResultFingerprint(*reader, sql, entry.compare_unordered));
+          for (const auto &sql : references) before.push_back(ResultFingerprint(*reader, sql, h::IsBag(sql)));
           writer->BeginTransaction();
           h::Exec(*writer, h::ReadFile(txn));
           writer->Rollback();
@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
           else writer->Commit();
           std::size_t changed = 0;
           for (std::size_t i = 0; i < references.size(); ++i)
-            changed += before[i] != ResultFingerprint(*reader, references[i], entry.compare_unordered);
+            changed += before[i] != ResultFingerprint(*reader, references[i], h::IsBag(references[i]));
           txn_effects.emplace_back(txn.filename().string(), changed);
           ++checks;
         }
@@ -151,7 +151,7 @@ int main(int argc, char **argv) {
         }
         for (const auto &txn : h::SuiteTransactions()) {
           std::vector<std::string> before;
-          for (const auto &sql : references) before.push_back(ResultFingerprint(*reader, sql, entry.compare_unordered));
+          for (const auto &sql : references) before.push_back(ResultFingerprint(*reader, sql, h::IsBag(sql)));
           writer->BeginTransaction();
           h::Exec(*writer, h::ReadFile(txn));
           if (IsRollbackTransaction(txn)) writer->Rollback();
@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
           for (std::size_t i = 0; i < references.size(); ++i) {
             h::Compare(*reader, entry, tuples.empty() ? std::vector<std::string>{} : tuples[i],
                        "after " + txn.filename().string());
-            changed += before[i] != ResultFingerprint(*reader, references[i], entry.compare_unordered);
+            changed += before[i] != ResultFingerprint(*reader, references[i], h::IsBag(references[i]));
             ++checks;
           }
           txn_effects.emplace_back(txn.filename().string(), changed);

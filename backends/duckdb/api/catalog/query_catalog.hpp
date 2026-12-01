@@ -60,7 +60,6 @@ struct SharedQueryCatalogEntry {
   // the SQL is a template and every caller supplies the arguments.
   SharedQueryArguments benchmark_arguments;
   core::TableId mutation_table = 0;
-  bool compare_unordered = false;
   using ProbeBuilder = std::function<SharedProbe(
       ::duckdb::MaterializedQueryResult &, ::duckdb::idx_t row)>;
   ProbeBuilder build_probe;

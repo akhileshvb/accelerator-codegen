@@ -89,7 +89,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{21,
      "ORDER BY l1.l_orderkey, l1.l_linenumber LIMIT 1",
      {{core::AuxValue::Of(core::AuxType::String, std::string{"SAUDI ARABIA"})}},
      kLineitemTable,
-     false,
      BuildTpchQ21Probe,
      core::kTpchQ21CostModel,
      "SELECT s_name, COUNT(*) AS numwait FROM supplier, lineitem l1, orders, nation "

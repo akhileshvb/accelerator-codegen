@@ -12,6 +12,7 @@ from accel_pipeline.runlog import (
     log_pipeline_summary,
     log_stage_complete,
     log_structural_reanalysis_request,
+    run_summary,
     session_usage,
     usage_table,
 )
@@ -131,3 +132,36 @@ def test_the_usage_table_sums_stage_completes_per_stage(tmp_path):
     assert kernel.split()[2:4] == ["2", "3.0"] and kernel.split()[-1] == "2.00"
     assert rows[-1].startswith("TOTAL")
     assert usage_table(tmp_path, 4, WORKLOAD) == ""
+
+
+def test_the_run_summary_reports_final_speedups_hit_rates_progress_time_and_cost(tmp_path):
+    from accel_pipeline.config import query_artifacts_dir
+
+    art = query_artifacts_dir(tmp_path, 3, workload=WORKLOAD)
+    points = {"0": {"write_frequency_pct": 0, "query_only_speedup": 310.0, "workload_speedup": 280.0, "accel_hit_rate": 1.0,
+                    "cold_start_workload_speedup": 40.0},
+              "8": {"write_frequency_pct": 8, "workload_speedup": 120.0, "accel_hit_rate": 0.98},
+              "30": {"write_frequency_pct": 30, "workload_speedup": 95.0, "accel_hit_rate": 0.93}}
+    (art / "aux_bench_summary.json").write_text(json.dumps({
+        "by_write_frequency_pct": points, "read_only_query_speedup": 310.0, "read_only_cold_start_workload_speedup": 40.0,
+        "composite_score": 126.0}))
+    (art / "optimization_state.json").write_text(json.dumps({"history": [
+        {"change_kind": "baseline", "iteration": 0, "read_only_query_speedup": 2.0, "composite_score": 0.7},
+        {"change_kind": "optimization", "iteration": 1, "read_only_query_speedup": 320.0, "composite_score": 130.0}]}))
+    log_stage_complete(tmp_path, 3, WORKLOAD, stage="implementation", model_id="m", backend="codex_exec", duration_ms=600_000,
+                       usage={"input_tokens": 1_000_000, "cost_usd": 4.0})
+    text = run_summary(tmp_path, 3, WORKLOAD)
+    assert "- read-only: 310.0x over the engine's SQL (cold start 40.0x)" in text
+    assert "- write mixes: worst 95.0x over the SQL, lowest hit rate 93%" in text
+    assert "- weakest point: cold start (40.0x)" in text and "30% writes: workload 95.0x, 93% of reads served" in text
+    assert "first sweep (baseline): read-only 2.0x, worst write mix 0.0x" in text
+    assert "final audit sweep: read-only 310.0x, worst write mix 95.0x" in text and "optimization attempts: 0, kept 0" in text
+    assert "implementation" in text and "4.00" in text and (art / "run_summary.md").read_text() == text
+
+
+def test_the_run_summary_of_a_run_without_a_sweep_says_so(tmp_path):
+    from accel_pipeline.config import query_artifacts_dir
+
+    query_artifacts_dir(tmp_path, 3, workload=WORKLOAD)
+    text = run_summary(tmp_path, 3, WORKLOAD)
+    assert "no bench sweep was recorded" in text and "(no stage events)" in text

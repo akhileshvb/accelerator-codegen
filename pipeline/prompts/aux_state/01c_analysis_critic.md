@@ -33,6 +33,9 @@ times their real fan-out. Flag any path that rescans, re-sorts, rebuilds or copi
 bound or extremum that cannot be repaired on delete, and any write the design cannot apply from the captured
 rows. Check the parallel plan: the build is partitioned with an associative merge, maintenance splits by
 key after the serial lookups, and nothing is one serial pass over the data.
+Then price a mix of reads and writes at the suite's heaviest write frequency from the analysis's own units
+(`performance_hypotheses.write_mix_estimate`): the speedup of the mix over the base path, and the share of reads still
+served from the state under writes (check P1).
 
 ## 3. Your own memory ledger
 

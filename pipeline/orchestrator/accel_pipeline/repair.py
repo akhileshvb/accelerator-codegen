@@ -163,13 +163,9 @@ def run_with_repair(ctx: RepairCtx, attempt: Callable[[], T], *, gates: list[str
             ctx.log(f"orchestrator failure ({failure.summary}); retrying once")
             run_attempt = from_attempt
             continue
-        if failure.owner == HARNESS:
-            report_defect(ctx, failure)
-            if upstream_left > 0 and revise_upstream(ctx):
-                upstream_left -= 1
-                continue
-            raise stop_stage(ctx, failure, "the workload harness is wrong and host_bootstrap did not fix it")
         if failure.owner in _STOPS:
+            if failure.owner == HARNESS and failure.infra_reason != AGENT_BLOCKER:  # a blocker is recorded where it is reported
+                report_defect(ctx, failure)
             raise stop_stage(ctx, failure, f"owner {failure.owner}: {_STOPS[failure.owner]}")
         if failure.owner == BACKEND:  # recorded for the backend's owner, who fixes it before the check reruns
             if (defect := f"{failure.source}:{failure.summary}") not in reported:
@@ -228,6 +224,8 @@ def run_with_repair(ctx: RepairCtx, attempt: Callable[[], T], *, gates: list[str
 
 
 _STOPS = {
+    HARNESS: "the shipped workload harness is wrong; a query run does not edit it, and the defect is recorded for "
+             "`--stage host_bootstrap`: fix the harness there, then `--resume`",
     DATA: "the workload's data or test cut is wrong (a load the engine rejects, a cut that misses what the query needs): "
           "fix the dataset, the schema or the cut, then `--resume`",
     PIPELINE: "a gate or the orchestrator is wrong, not the stage's work: fix it, then `--resume`",
@@ -360,9 +358,18 @@ def _check_gates(ctx: RepairCtx, gates: list[str], quarantined: set[str]) -> Fai
         return Failure(kind="orchestrator", stage=ctx.stage, source="gate_runner",
                        summary=f"{type(exc).__name__}: {exc}", evidence=traceback.format_exc())
     if failed is None:
-        return None
+        return _performance_check(ctx, names)
     return failure_from_gate(failed, stage=ctx.stage, workload=ctx.workload,
                              repo_root=ctx.pipeline_config.repo_root, load_factor=ctx.pipeline_config.repair.load_factor)
+
+
+def _performance_check(ctx: RepairCtx, names: list[str]) -> Failure | None:
+    """A passing sweep that is slower than the analysis promises is a failure of the stage's work (the query's)."""
+    from accel_pipeline import gates as gate_mod  # gates imports Failure from this module
+
+    if not gate_mod.SWEEP_GATES & set(names):
+        return None
+    return gate_mod.performance_failure(ctx.pipeline_config, ctx.workload, ctx.query, change_kind=ctx.change_kind)
 
 
 def _run_gates(ctx: RepairCtx, names: list[str]) -> tuple[list[GateResult], GateResult | None]:
@@ -485,10 +492,11 @@ def record_elsewhere(ctx: RepairCtx, failure: Failure) -> None:
 
 def revise_upstream(ctx: RepairCtx) -> bool:
     """Requests against what the stage does not own go to their owners before its own work is touched again: a
-    change request against the frozen test suite to the tester, a harness defect to host_bootstrap, a backend defect
-    a failing check backs to the backend's validation (on the declining module, as host_bootstrap works)."""
+    change request against the frozen test suite to the tester, a backend defect a failing check backs to the
+    backend's validation (on the declining module, as host_bootstrap works). A harness defect is not routed: the
+    shipped harnesses are not edited by a query run."""
     from accel_pipeline.engine_backend import (  # both import this module
-        checked_backend_requests, declining_query, pending_harness_requests, reopen_engine_backend, run_host_bootstrap)
+        checked_backend_requests, declining_query, reopen_engine_backend)
     from accel_pipeline.stages import revise_test_suite
 
     revised = False
@@ -497,12 +505,6 @@ def revise_upstream(ctx: RepairCtx) -> bool:
         ctx.log("the tester handled a test-suite change request; the next check judges the suite it froze")
         revised = True
     engine = str(ctx.workload.get("engine_name") or "")
-    if ctx.stage != "host_bootstrap" and engine and pending_harness_requests(ctx.pipeline_config.repo_root, engine):
-        # the bootstrap's own gates check the revised harnesses on this query, as at the suite's freeze
-        run_host_bootstrap(ctx.pipeline_config, ctx.model_config, engine_name=engine,
-                           representative_workload=ctx.workload_name, model_overrides=ctx.model_overrides)
-        ctx.log("host_bootstrap fixed the recorded harness defects; the next check runs on the revised harnesses")
-        revised = True
     if (ctx.workload.get("workload_kind") != "engine_backend" and engine
             and checked_backend_requests(ctx.pipeline_config.repo_root, sanitize_engine_name(engine))):
         with declining_query(ctx.pipeline_config, ctx.workload, ctx.query):

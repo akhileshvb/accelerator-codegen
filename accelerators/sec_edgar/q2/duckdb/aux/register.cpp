@@ -71,7 +71,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{2,
      "ORDER BY n.value DESC, s.name, n.tag LIMIT 1",
      {{core::AuxValue::Null(core::AuxType::Int64), core::AuxValue::Null(core::AuxType::String)}},
      1,
-     false,
      BuildSecEdgarQ2Probe,
      core::kSecEdgarQ2CostModel,
      "SELECT s.name, n.tag, n.value "

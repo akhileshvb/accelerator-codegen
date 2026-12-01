@@ -75,7 +75,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{18,
      "ORDER BY l_orderkey, l_linenumber LIMIT 1",
      {{core::AuxValue::Of(core::AuxType::Int64, int64_t{312})}},
      0,
-     false,
      BuildTpchQ18Probe,
      core::kTpchQ18CostModel,
      "SELECT c_name, c_custkey, o_orderkey, o_orderdate, o_totalprice, SUM(l_quantity) AS sum_qty "

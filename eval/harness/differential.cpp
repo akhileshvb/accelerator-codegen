@@ -316,7 +316,8 @@ void CompareRows(duckdb::MaterializedQueryResult &base,
               std::to_string(base.RowCount()) + " actual=" +
               std::to_string(accelerated.size()));
 
-  if (entry.compare_unordered) {
+  // no ORDER BY in the query: any order is right (the registration does not say)
+  if (suite::MakeOrdering(sql, [] { return std::vector<std::string>{}; }).bag) {
     std::vector<std::string> expected_keys;
     std::vector<std::string> actual_keys;
     expected_keys.reserve(base.RowCount());

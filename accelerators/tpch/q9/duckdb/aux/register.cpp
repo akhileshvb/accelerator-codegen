@@ -81,7 +81,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{9,
      "ORDER BY l_orderkey, l_linenumber LIMIT 1",
      {{core::AuxValue::Of(core::AuxType::String, std::string{"green"})}},
      6,
-     false,
      BuildTpchQ9Probe,
      core::kTpchQ9CostModel,
      "SELECT nation, o_year, SUM(amount) AS sum_profit FROM ( "

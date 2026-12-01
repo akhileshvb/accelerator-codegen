@@ -88,7 +88,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{4,
                           core::AuxDate{::duckdb::Date::EpochDays(
                               ::duckdb::Date::FromString("1993-07-01"))})}},
      2,
-     false,
      BuildTpchQ4Probe,
      core::kTpchQ4CostModel,
      "SELECT o_orderpriority, COUNT(o_orderkey) AS order_count "

@@ -373,3 +373,56 @@ def test_stopped_time_is_not_counted_and_completion_removes_the_ledger(tmp_path,
     second.clear()
     assert not (tmp_path / "optimization_stage.json").exists()
     assert not loop.StageLedger(tmp_path, 1000.0).resumed
+
+
+def _stage_end_world(tmp_path, monkeypatch):
+    """A tree with one tracked module file and a best valid version of it, as the stage's accepts leave them."""
+    repo = tmp_path / "repo"
+    module = repo / "accelerators/toybench/q3/toydb/aux/module.cpp"
+    module.parent.mkdir(parents=True)
+    module.write_text("best\n")
+    cfg = SimpleNamespace(repo_root=repo, build_dir=repo / "build", worker_id="")
+    workload = {"workload_kind": "aux_state", "benchmark_name": "toybench"}
+    monkeypatch.setattr(loop, "resolve_snapshot_paths", lambda *a: [module])
+    builds = []
+    monkeypatch.setattr(loop, "rebuild_workload_targets", lambda *a: builds.append(1))
+    art = repo / "pipeline/artifacts/toybench/q3"
+    art.mkdir(parents=True)
+    monkeypatch.setattr(loop, "_art", lambda *a: art)
+    loop.snapshot_best_valid_baseline_files(cfg, workload, 3)
+    (art / "best_valid_baseline.json").write_text(json.dumps({"attempt_id": "iter1_a2", "checkpoint_files": [str(module.relative_to(repo))]}))
+    return cfg, workload, module, art, builds
+
+
+def test_the_stage_ends_on_its_best_valid_version_even_after_an_experimental_chain(tmp_path, monkeypatch):
+    cfg, workload, module, art, builds = _stage_end_world(tmp_path, monkeypatch)
+    module.write_text("an exploratory version that was kept but never became the best\n")
+    assert loop.restore_best_valid_tree(cfg, workload, 3) == ["accelerators/toybench/q3/toydb/aux/module.cpp"]
+    assert module.read_text() == "best\n" and builds == [1]
+    assert "iter1_a2" in (art / "experiment_log.md").read_text()
+
+
+def test_a_tree_that_is_the_best_valid_version_is_left_alone(tmp_path, monkeypatch):
+    cfg, workload, module, art, builds = _stage_end_world(tmp_path, monkeypatch)
+    assert loop.restore_best_valid_tree(cfg, workload, 3) == [] and builds == []
+
+
+def test_the_attempt_message_says_where_to_aim_for_the_worker_and_for_the_two_phase_turns():
+    focus = "Aim at the weakest point first: **write mix**"
+    worker = loop.attempt_message(optimization_iter=1, attempt=2, phase="worker", focus=focus)
+    two_phase = loop.attempt_message(optimization_iter=1, attempt=2, phase="hypothesis", focus=focus)
+    assert "## Where to aim\n" + focus in worker and "## Where to aim\n" + focus in two_phase
+    assert "Where to aim" not in loop.attempt_message(optimization_iter=1, attempt=2, phase="worker")
+
+
+def test_an_iteration_aims_at_the_weakest_point_of_its_baseline_and_goes_structural_first(tmp_path):
+    from accel_pipeline.config import PerformanceConfig
+
+    points = {"0": {"write_frequency_pct": 0, "query_only_speedup": 300.0, "cold_start_workload_speedup": 60.0, "accel_hit_rate": 1.0},
+              "10": {"write_frequency_pct": 10, "workload_speedup": 0.7, "accel_hit_rate": 0.3}}
+    it = _iteration(tmp_path, cfg=SimpleNamespace(performance=PerformanceConfig()),
+                    baseline=SimpleNamespace(median_metrics={"by_write_frequency_pct": points}))
+    first, later = it.aim(1), it.aim(3)
+    assert "**write mix**" in first and "a structural move" in first and "10% writes: workload 0.7x, 30%" in first
+    assert "a structural move" not in later and "fine tuning" in later
+    assert _iteration(tmp_path, cfg=SimpleNamespace(performance=PerformanceConfig()), baseline=None).aim(1) == ""

@@ -25,6 +25,7 @@
 #include "backends/duckdb/api/sql_fallback.hpp"
 #include "catalog/query_catalog.hpp"
 #include "duckdb.hpp"
+#include "eval/harness/suite.hpp"
 #include "eval/tests/test_support/result_compare.hpp"
 
 #ifndef ACCEL_BENCHMARK_NAME
@@ -39,6 +40,7 @@ namespace accelerator_codegen::duckdb_harness {
 namespace engine = accelerator_codegen::aux_state::engine;
 namespace duck_engine = accelerator_codegen::aux_state::engine::duckdb;
 namespace fs = std::filesystem;
+namespace suite = accelerator_codegen::suite;
 using Entry = engine::SharedQueryCatalogEntry;
 
 inline std::string Benchmark() {
@@ -358,30 +360,39 @@ inline std::vector<std::vector<std::string>> WorkloadSuiteTuples(
   return tuples;
 }
 
+inline std::vector<std::vector<std::string>> RowCells(duckdb::MaterializedQueryResult &result) {
+  std::vector<std::vector<std::string>> rows;
+  for (duckdb::idx_t row = 0; row < result.RowCount(); ++row) {
+    rows.emplace_back();
+    for (duckdb::idx_t col = 0; col < result.ColumnCount(); ++col) rows.back().push_back(result.GetValue(col, row).ToString());
+  }
+  return rows;
+}
+
+// How an answer is compared follows the query's own SQL, never the registration: no ORDER BY, any order; an ORDER BY
+// with a LIMIT, the order of its keys and a cut among the ties that the engine itself leaves open (suite.hpp).
+inline bool IsBag(const std::string &reference_sql) {
+  return suite::MakeOrdering(reference_sql, [] { return std::vector<std::string>{}; }).bag;
+}
+
 inline void Compare(duckdb::Connection &connection, const Entry &entry,
                     const std::vector<std::string> &values = {}, const std::string &label = "differential") {
   const auto sql = SqlPair(entry, values);
   Require(!sql.first.empty() && !sql.second.empty(), "catalog SQL is incomplete");
-  if (entry.compare_unordered) {
-    auto expected = Query(connection, sql.first);
-    auto actual = Query(connection, sql.second);
-    Require(expected->ColumnCount() == actual->ColumnCount() && expected->RowCount() == actual->RowCount(),
-            label + ": result shape differs");
-    std::vector<std::string> left, right;
-    for (duckdb::idx_t row = 0; row < expected->RowCount(); ++row) {
-      std::string a, b;
-      for (duckdb::idx_t col = 0; col < expected->ColumnCount(); ++col) {
-        a += expected->GetValue(col, row).ToString() + '\x1f';
-        b += actual->GetValue(col, row).ToString() + '\x1f';
-      }
-      left.push_back(a);
-      right.push_back(b);
-    }
-    std::sort(left.begin(), left.end());
-    std::sort(right.begin(), right.end());
-    Require(left == right, label + ": unordered result differs");
-  } else {
-    test_support::RequireResultsEqualOrdered(connection, label, sql.first, sql.second);
+  auto expected = Query(connection, sql.first);
+  auto actual = Query(connection, sql.second);
+  Require(expected->ColumnCount() == actual->ColumnCount() && expected->RowCount() == actual->RowCount(),
+          label + ": result shape differs");
+  std::vector<std::string> names;
+  for (duckdb::idx_t col = 0; col < expected->ColumnCount(); ++col) names.push_back(expected->names[col]);
+  const auto ordering = suite::MakeOrdering(sql.first, [&] { return names; });
+  const auto mine = RowCells(*actual);
+  const int verdict = suite::CompareOrdered(ordering, mine, RowCells(*expected), [&] {
+    return RowCells(*Query(connection, ordering.unlimited_sql));
+  });
+  if (verdict != 0) {
+    test_support::RequireResultsEqualOrdered(connection, label, sql.first, sql.second);  // the exact report of the difference
+    Require(false, label + (verdict == 1 ? ": result order differs" : ": result differs beyond the ties the query leaves open"));
   }
 }
 

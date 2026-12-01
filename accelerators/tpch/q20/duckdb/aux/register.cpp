@@ -92,7 +92,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{20,
        core::AuxValue::Of(core::AuxType::String, std::string{"gainsboro%"}),
        core::AuxValue::Of(core::AuxType::String, std::string{"RUSSIA"})}},
      kLineitemTable,
-     false,
      BuildTpchQ20Probe,
      core::kTpchQ20CostModel,
      "SELECT s_name, s_address "

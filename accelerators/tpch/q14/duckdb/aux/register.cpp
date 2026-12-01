@@ -84,7 +84,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{14,
                           core::AuxDate{::duckdb::Date::EpochDays(
                               ::duckdb::Date::FromString("1995-06-01"))})}},
      2,
-     false,
      BuildTpchQ14Probe,
      core::kTpchQ14CostModel,
      "SELECT 100.00 * SUM(CASE WHEN p_type LIKE 'PROMO%' THEN l_extendedprice * (1 - l_discount) ELSE 0 END) / "

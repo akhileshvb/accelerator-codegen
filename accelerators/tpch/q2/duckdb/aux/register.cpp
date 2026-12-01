@@ -95,7 +95,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{2,
        core::AuxValue::Of(core::AuxType::String, std::string{"%BRASS"}),
        core::AuxValue::Of(core::AuxType::String, std::string{"EUROPE"})}},
      3,
-     false,
      BuildTpchQ2Probe,
      core::kTpchQ2CostModel,
      "SELECT s_acctbal, s_name, n_name, p_partkey, p_mfgr, s_address, s_phone, s_comment "

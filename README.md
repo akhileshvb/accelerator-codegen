@@ -94,8 +94,12 @@ cp .env.example .env                      # then set OPENROUTER_API_KEY and the 
 . pipeline/orchestrator/.venv/bin/activate
 accel check tpch_q3_aux --engine <engine> # preflight, no model call
 accel smoke --workload tpch_q14_aux --engine <engine>   # scripted agent, no model call
-accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-sol.yaml   # real models, costs money
+accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-demo.yaml   # real models, costs money
 ```
+
+`models-demo.yaml` runs Sol for implementation, validation, optimization, crash repair, the advisor and the Verus kernel steps, and
+Luna for analysis, its critic (at medium effort), tests, host bootstrap and the reviews; `models-sol.yaml` and `models-luna.yaml` run one
+family throughout.
 
 `scripts/bootstrap.sh` checks the prerequisites, installs the orchestrator into a venv, builds the capture fork (first run: the
 long step), generates the TPC-H SF1 `.tbl` files, loads them into the iteration database and makes the test database under `$ACCEL_DATA_DIR` (default `.data/`),

@@ -67,7 +67,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{13,
      {{core::AuxValue::Of(core::AuxType::String,
                           std::string{"%unusual%accounts%"})}},
      1,
-     false,
      BuildTpchQ13Probe,
      core::kTpchQ13CostModel,
      "SELECT c_count, COUNT(*) AS custdist FROM ( "

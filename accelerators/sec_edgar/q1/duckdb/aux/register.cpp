@@ -76,7 +76,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{1,
      "AND line IS NOT NULL LIMIT 1",
      {{core::AuxValue::Null(core::AuxType::String)}},
      1,
-     false,
      BuildSecEdgarQ1Probe,
      core::kSecEdgarQ1CostModel,
      "SELECT stmt, rfile, COUNT(*) AS cnt, COUNT(DISTINCT adsh) AS num_filings, "

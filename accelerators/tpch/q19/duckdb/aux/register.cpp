@@ -114,7 +114,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{19,
        core::AuxValue::Of(core::AuxType::String, std::string{"Brand#51"}),
        core::AuxValue::Of(core::AuxType::Int64, int64_t{23})}},
      kLineitemTable,
-     false,
      BuildTpchQ19Probe,
      core::kTpchQ19CostModel,
      "SELECT SUM(l_extendedprice * (1 - l_discount)) AS revenue "

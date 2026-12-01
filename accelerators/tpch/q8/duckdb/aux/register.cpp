@@ -89,7 +89,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{8,
        core::AuxValue::Of(core::AuxType::String,
                           std::string{"PROMO BRUSHED BRASS"})}},
      4,
-     false,
      BuildTpchQ8Probe,
      core::kTpchQ8CostModel,
      "SELECT o_year, SUM(CASE WHEN nation = $1 THEN volume ELSE 0 END) / SUM(volume) AS mkt_share FROM ( "

@@ -27,6 +27,7 @@ from typing import Any
 
 from accel_pipeline.agent import rollout_path
 from accel_pipeline.config import load_workload, query_artifacts_dir
+from accel_pipeline.performance import load_summary, point_lines, weakest_axis, write_points
 
 STAGES = ("analysis", "test_suite", "implementation", "optimization", "audit")
 
@@ -928,6 +929,52 @@ def log_structural_reanalysis_skipped(
         triggered_after=triggered_after,
         reason=reason,
     )
+
+
+def run_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) -> str:
+    """What the run ended with, in the words of the user: the final read-only and write-mix speedups with the hit rate at
+    each point, how far they moved since the implementation's first sweep, the best version measured, the stages' time and
+    the cost. Written to `run_summary.md` in the query's artifacts."""
+    art = query_artifacts_dir(repo_root, query, workload=workload)
+    summary = load_summary(art)
+    points = summary.get("by_write_frequency_pct") or {}
+    state = json.loads((art / "optimization_state.json").read_text(encoding="utf-8")) if (art / "optimization_state.json").is_file() else {}
+    history = state.get("history") or []
+    lines = ["# Run summary", ""]
+    if points:
+        writes = write_points(points)
+        axis, weakest = weakest_axis(points)
+        lines += ["## Final accelerator (the audit's sweep)", "",
+                  f"- read-only: {summary.get('read_only_query_speedup', 0):.1f}x over the engine's SQL "
+                  f"(cold start {summary.get('read_only_cold_start_workload_speedup', 0):.1f}x)",
+                  f"- write mixes: worst {min((float(p.get('workload_speedup') or 0) for p in writes), default=0):.1f}x over the SQL, "
+                  f"lowest hit rate {min((float(p.get('accel_hit_rate') or 0) for p in writes), default=1.0):.0%}",
+                  f"- weakest point: {axis} ({weakest:.1f}x)", *[f"- {line}" for line in point_lines(points)], ""]
+    else:
+        lines += ["## Final accelerator", "", "- no bench sweep was recorded", ""]
+    from accel_pipeline.optimization.memory import recall  # memory imports this module through the gates
+
+    if history:
+        attempts = recall(art, "attempt")
+        lines += ["## Progress (each sweep draws its own write shares: the reads compare directly)", "",
+                  f"- first sweep ({history[0].get('change_kind')}): {_sweep_line(history[0])}",
+                  f"- final audit sweep: {_sweep_line(summary)}",
+                  f"- optimization attempts: {len(attempts)}, kept {sum(1 for a in attempts if a.get('accepted') or a.get('kept'))}", ""]
+    events = [json.loads(l) for l in events_path(repo_root, query, workload).read_text(encoding="utf-8").splitlines() if l.strip()] \
+        if events_path(repo_root, query, workload).is_file() else []
+    stamps = [_epoch(e["ts"]) for e in events if e.get("ts")]
+    table = usage_table(repo_root, query, workload)
+    lines += ["## Time and cost", "", f"- elapsed: {(max(stamps) - min(stamps)) / 60:.0f} min" if stamps else "- elapsed: unknown",
+              "", "```", table or "(no stage events)", "```", ""]
+    text = "\n".join(lines)
+    (art / "run_summary.md").write_text(text, encoding="utf-8")
+    return text
+
+
+def _sweep_line(sweep: dict[str, Any]) -> str:
+    writes = write_points(sweep.get("by_write_frequency_pct") or {})
+    worst = min((float(p.get("workload_speedup") or 0) for p in writes), default=0.0)
+    return f"read-only {float(sweep.get('read_only_query_speedup') or 0):.1f}x, worst write mix {worst:.1f}x"
 
 
 def log_pipeline_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) -> None:

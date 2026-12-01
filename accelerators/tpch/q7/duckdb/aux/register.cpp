@@ -94,7 +94,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{7,
      {{core::AuxValue::Of(core::AuxType::String, std::string{"UNITED KINGDOM"}),
        core::AuxValue::Of(core::AuxType::String, std::string{"BRAZIL"})}},
      4,
-     false,
      BuildTpchQ7Probe,
      core::kTpchQ7CostModel,
      "SELECT supp_nation, cust_nation, l_year, SUM(volume) AS revenue FROM ( "

@@ -434,3 +434,35 @@ def test_write_and_digest_aux_profile(tmp_path: Path):
     assert digest["store_diagnostics"]["accel_hit_median_us"] == 11491.0
     assert "custom_profiling" in digest
     assert digest["scoreboard"]["compare_against"] == "best_valid_score"
+
+
+def _profile(art: Path, *rows: str) -> None:
+    from accel_pipeline.config import gates_dir_for_query
+    from accel_pipeline.gates import PROFILE_CACHE_FILE
+
+    gates_dir_for_query(art).mkdir(parents=True, exist_ok=True)
+    result = json.dumps({"status": "pass", "read_path": ["self time (share of samples):", *rows]})
+    (gates_dir_for_query(art) / PROFILE_CACHE_FILE).write_text(json.dumps({"key": "k", "result": result}))
+
+
+HOT = "   41.20%  [own_code]  accelerator::q3::Module::ScanBlocks(unsigned long const*, int)"
+
+
+def test_saturation_is_refused_while_a_hot_function_of_the_profile_was_never_attacked(tmp_path):
+    _best_valid(tmp_path, 292.0)
+    _profile(tmp_path, HOT, "    3.00%  [engine_or_system]  memcpy")
+    for trial, (strategy, spot) in zip("abc", [("structural", "the build loop"), ("low_level", "decode"), ("other", "the probe")]):
+        record_trial(tmp_path, trial_id=trial, hot_spot=spot, expected_gain="5%", strategy=strategy)
+    verdict, detail, _ = judge_saturation_claim(CFG, tmp_path, {"reason": "at the floor", "floor_evidence": "memory bound"})
+    assert verdict is REJECT and "hot function(s) scanblocks" in detail and "memcpy" not in detail
+
+
+def test_saturation_needs_floor_evidence_for_a_hot_function_even_after_it_was_attacked(tmp_path):
+    _best_valid(tmp_path, 292.0)
+    _profile(tmp_path, HOT)
+    for i, (strategy, spot) in enumerate([("structural", "ScanBlocks layout"), ("low_level", "x"), ("other", "y")]):
+        record_trial(tmp_path, trial_id=f"t{i}", hot_spot=spot, expected_gain="5%", strategy=strategy)
+    verdict, detail, _ = judge_saturation_claim(CFG, tmp_path, {"reason": "at the floor"})
+    assert verdict is REJECT and "`floor_evidence`" in detail and "scanblocks" in detail
+    verdict, _, _ = judge_saturation_claim(CFG, tmp_path, {"reason": "at the floor", "floor_evidence": "1.1 GB/s of a 20 GB/s bound"})
+    assert verdict is HONOR

@@ -80,7 +80,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{17,
      {{core::AuxValue::Of(core::AuxType::String, std::string{"Brand#34"}),
        core::AuxValue::Of(core::AuxType::String, std::string{"LG CASE"})}},
      2,
-     false,
      BuildTpchQ17Probe,
      core::kTpchQ17CostModel,
      "SELECT SUM(l_extendedprice) / 7.0 AS avg_yearly "

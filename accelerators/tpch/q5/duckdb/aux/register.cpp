@@ -87,7 +87,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{5,
                           core::AuxDate{::duckdb::Date::EpochDays(
                               ::duckdb::Date::FromString("1995-01-01"))})}},
      6,
-     false,
      BuildTpchQ5Probe,
      core::kTpchQ5CostModel,
      "SELECT n_name, SUM(l_extendedprice * (1 - l_discount)) AS revenue "

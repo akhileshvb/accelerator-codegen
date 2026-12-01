@@ -1130,7 +1130,6 @@ def run_engine_pipeline(pipeline_config: PipelineConfig, model_config: ModelConf
 # host_bootstrap: the engine's workload harnesses
 
 _DEFAULT_GATE_MAX_ROUNDS = 3
-_CONFORMANCE_REPAIRS = 2
 BOOTSTRAP_GATES = ["host_bootstrap", "harness_conformance"]
 
 
@@ -1388,31 +1387,22 @@ def _bootstrap_under_repair(pipeline_config, model_config, engine, representativ
     return {"engine_name": engine, "status": final.status, "skipped": False, "path": str(path), "gate": final.data}
 
 
-def check_conformance(pipeline_config: PipelineConfig, model_config: ModelConfig, workload_name: str,
-                      workload: dict[str, Any], query: int, model_overrides: dict[str, str] | None = None) -> None:
-    """The conformance check on this query when its suite freezes (the bootstrap ran it before any suite). A failure is
-    the harness's: it is recorded as a harness request, host_bootstrap re-runs with it as a required fix (and its own
-    gates repeat the check), and the check repeats."""
+def check_conformance(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int) -> None:
+    """The conformance check on this query when its suite freezes (the onboarding ran it before any suite). A failure is
+    the shipped harness's, not the query's: it is recorded for `--stage host_bootstrap` and the run stops."""
     if workload.get("workload_kind") != "aux_state" or not workload.get("engine_name"):
         return  # no engine harnesses to run
     engine = sanitize_engine_name(str(workload["engine_name"]))
-    for repairs in range(_CONFORMANCE_REPAIRS + 1):
-        result = run_conformance(pipeline_config, workload, query, change_kind="harness_conformance")
-        if result.status in ("pass", "skip"):
-            return
-        failure = failure_from_gate(result, stage="harness_conformance", workload=workload,
-                                    repo_root=pipeline_config.repo_root)
-        if repairs == _CONFORMANCE_REPAIRS:
-            break
-        print(f"[host_bootstrap] the {engine} harnesses fail on Q{query}: {failure.summary}; host_bootstrap repairs them",
-              flush=True)
-        record(pipeline_config.repo_root, engine, {
-            "benchmark": str(workload.get("benchmark_name") or ""), "query": query, "scope": "harness",
-            "helper": "harness conformance", "check": "harness_conformance", "reason": render_failure(failure)})
-        run_host_bootstrap(pipeline_config, model_config, engine_name=engine, representative_workload=workload_name,
-                           model_overrides=model_overrides)
+    result = run_conformance(pipeline_config, workload, query, change_kind="harness_conformance")
+    if result.status in ("pass", "skip"):
+        return
+    failure = failure_from_gate(result, stage="harness_conformance", workload=workload, repo_root=pipeline_config.repo_root)
+    record(pipeline_config.repo_root, engine, {
+        "benchmark": str(workload.get("benchmark_name") or ""), "query": query, "scope": "harness",
+        "helper": "harness conformance", "check": "harness_conformance", "reason": render_failure(failure)})
     report = host_bootstrap_dir(pipeline_config.repo_root, engine) / "stop_report.md"
-    report.write_text(f"# Stopped: the {engine} harnesses fail on Q{query} after {_CONFORMANCE_REPAIRS} repairs\n\n"
+    report.write_text(f"# Stopped: the {engine} harnesses fail on Q{query}\n\nA query run does not edit the shipped harnesses; "
+                      "the defect is recorded: fix it with `--stage host_bootstrap`, then `--resume`.\n\n"
                       f"{render_failure(failure)}\n", encoding="utf-8")
     raise StageStopped(f"the {engine} harnesses fail on Q{query} with every read answered by the reference SQL", report)
 

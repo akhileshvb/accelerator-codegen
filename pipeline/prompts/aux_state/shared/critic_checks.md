@@ -20,10 +20,20 @@ what goes wrong) or when the analysis leaves the cost unbounded and your estimat
   analysis's), transient build peak, one streaming pass with O(1) work per scanned row. Speed comes first:
   fail on size only for a component that stores data no read or write needs, duplicates another, or
   could be materially smaller at the same read and write speed, and name the smaller layout.
-* **A1 buildable.** Every facility the design relies on exists today in `substrate/`, `backends/<engine>/api/` or the
-  primitive library (check the headers). Fails on a required runtime mechanism that does not exist (admission
+* **A1 buildable.** The design is implementable in about one implementation session with what exists: every facility it
+  relies on exists today in `substrate/`, `backends/<engine>/api/` or the primitive library (check the headers), it needs
+  at most one new, small, specified primitive, and each table's maintenance is stated as an incremental action. Fails
+  (blocking) when it needs several new containers or a protocol the implementer cannot build in one session while a
+  simpler design from the same families reaches within about 2x of its read cost. Fails on a required runtime mechanism that does not exist (admission
   control, memory reservation or accounting, draining or pinning versions): the implementer cannot add it. A primitive the
   design needs that the catalogue lacks is not a failure when it is small and specified (see "A fix must be buildable").
+* **P1 expected speed.** From the analysis's own units, recompute (do not trust its ratios): the typical read speedup over the
+  base path (design nanoseconds per unit against the base path's), and the speedup of a mix of reads and writes at the
+  suite's heaviest write frequency using `performance_hypotheses.write_mix_estimate` (per table: action, units, time).
+  Blocking when the typical read is below 20x at the target scale, when a commit's maintenance costs more than the base-path
+  read it saves (the write-mix speedup would be below 1x), or when the estimate lets a table's writes rebuild or invalidate the
+  state so reads fall back to the SQL (the share of reads served under writes must stay near 100%). Missing
+  `write_mix_estimate` is a failure of this check, not of the design.
 * **E1 exactness.** Multiplicity (duplicate join keys), NULLs, numeric widths at SF3000 (keys beyond
   2^31, sums beyond 64 bits), the engine's comparison semantics.
 * **C1 no answer cache.** The state is not a cache of final answers per binding.

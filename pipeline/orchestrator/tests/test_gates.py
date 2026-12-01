@@ -23,6 +23,7 @@ from accel_pipeline.config import (
     gates_dir_for_query,
     load_pipeline_config,
     load_workload,
+    PerformanceConfig,
     query_artifacts_dir,
     QuickTierConfig,
     workload_supported_engines,
@@ -248,7 +249,7 @@ def stamp_config(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     subprocess.run([*GIT, "add", "-A"], cwd=root, check=True)
     subprocess.run([*GIT, "commit", "-qm", "base"], cwd=root, check=True)
-    return SimpleNamespace(repo_root=root, build_dir=tmp_path / "build", quick_tier=QuickTierConfig(), worker_id="")
+    return SimpleNamespace(repo_root=root, build_dir=tmp_path / "build", quick_tier=QuickTierConfig(), performance=PerformanceConfig(), worker_id="")
 
 
 def write(stamp_config, rel, text):
@@ -916,13 +917,15 @@ def test_the_configured_timeout_and_probes_reach_the_gate(config, monkeypatch):
 class FakeBench:
     """The aux bench on the quick instance: fixed read latency and counters."""
     instances: list = []
+    hit_rates: dict = {}  # write share (percent) -> the share of reads the accelerator served there; 1.0 elsewhere
 
     def __init__(self, cfg, workload, query, instance):
         self.instance = instance
         FakeBench.instances.append(instance)
 
     def row(self, pct=0):
-        return {"engine_ref_query_median_us": 2000.0, "accel_hit_median_us": 250.0, "accel_hit_rate": 1.0}
+        return {"write_frequency_pct": pct, "engine_ref_query_median_us": 2000.0, "accel_hit_median_us": 250.0,
+                "accel_hit_rate": self.hit_rates.get(pct, 1.0), "workload_speedup": 8.0}
 
     def counters(self, row):
         return {"read": {"instructions": 650e3, "cycles": 900e3, "cache-misses": 400}, "build": {"instructions": 2e9, "cycles": 1.5e9, "cache-misses": 4e6}}
@@ -974,6 +977,28 @@ def test_a_passing_check_reports_build_read_and_counters(config, monkeypatch):
     assert result.report["counters"].startswith("per read 650.0k instructions, 900.0k cycles, 400 cache misses; build run 2.0G")
     assert FakeBench.instances[-1] == {"engine_instance": "i-quick", "engine_state_dir": "/s-quick", "dataset": "/d"}
     assert json.loads(render_quick_result(result))["build"] == result.report["build"]
+
+
+def test_a_passing_check_reports_the_write_mix_points_and_the_maintenance_actions_per_table(config, monkeypatch):
+    FakeBench.hit_rates = {}
+    ReportGate(monkeypatch, stage_reports(config, build_n=0.2, build_1=1.0))
+    monkeypatch.setattr(gates, "ensure_cut_datasets", lambda *a: cuts())
+    result = run_quick_check(config, WORKLOAD, 6)
+    assert result.status == "pass"
+    assert result.report["write_mix"] == ["3% writes: workload 8.0x, 100% of reads served by the accelerator",
+                                          "25% writes: workload 8.0x, 100% of reads served by the accelerator"]
+
+
+def test_a_hit_rate_that_collapses_at_a_write_point_fails_the_check_naming_the_write_path(config, monkeypatch):
+    FakeBench.hit_rates = {25: 0.05}
+    try:
+        ReportGate(monkeypatch, stage_reports(config, build_n=0.2, build_1=1.0))
+        monkeypatch.setattr(gates, "ensure_cut_datasets", lambda *a: cuts())
+        result = run_quick_check(config, WORKLOAD, 6)
+    finally:
+        FakeBench.hit_rates = {}
+    assert result.status == "fail" and result.failure.kind == "code"
+    assert "write path: 25% writes: 5% of the reads hit the accelerator" in result.summary
 
 
 def test_a_serial_build_fails_the_check_as_a_defect_with_the_next_step(config, monkeypatch):
@@ -1323,7 +1348,7 @@ def setup(tmp_path, monkeypatch):
     build = tmp_path / "build"
     build.mkdir()
     (build / "CMakeCache.txt").write_text("")
-    config = SimpleNamespace(repo_root=root, build_dir=build, quick_tier=QuickTierConfig())
+    config = SimpleNamespace(repo_root=root, build_dir=build, quick_tier=QuickTierConfig(), performance=PerformanceConfig())
     builds: list[tuple[str, ...]] = []
     monkeypatch.setattr(optimization_loop.HostRun, "build", lambda self, *targets: builds.append(targets))
     monkeypatch.setattr(optimization_loop, "ensure_build_dir", lambda *a, **k: None)
