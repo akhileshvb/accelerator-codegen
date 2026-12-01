@@ -91,3 +91,12 @@ answer or the change does not, or a state or build peak beyond about twice the b
 (a read at 1-3% of the base scan instead of under 1%, a byte overhead of a few percent over the budget, a
 layout that could be tighter) that the kernel agent can close locally is **not blocking**. When in doubt it is not blocking.
 
+### A fix must be buildable
+
+Every `suggestion` of a blocking failure must be implementable with what exists (the proof library, the
+shared verified structures, the engine backend's facilities) or with a small, clearly specified primitive addition (name it, its
+operations and their cost). If the cheapest correct fix needs a capability that does not exist (a verified structure the library lacks, a runtime mechanism, a new engine hook), say so, and prefer a fix that does not: a weaker
+but sound bound, an early stop that stays off until its precondition holds, a plain scan for the rare case. A worst case
+within about twice the budget that such a fix leaves is recorded in the check as non-blocking (an optimization item),
+not demanded away. A design that can only be fixed with a missing capability that cannot be added in the query's
+files fails A1 as infeasible; a fix whose only form is a large new structure is not a blocking suggestion.

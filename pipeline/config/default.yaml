@@ -45,6 +45,10 @@ session:
   max_resumes: 0   # one conversation per role, like a single agent session
   # A stage's own acceptance gate passing during the agent's turn ends the turn (the stage then runs the gate again and completes).
   exit_gate: {test_suite: test_suite_validate}
+  no_progress:
+    # The implementation's first working version (aux-state workloads): quick_check must pass within the turn.
+    # Past 10 min the tool footer asks for it; past 20 the turn is ended with a directed resume.
+    milestones: {implementation: {gate: quick_check, nudge_sec: 600, redirect_sec: 1200}}
 
 test_suite:
   write_mix:   # the range the tester starts from (write_mix.yaml of the suite is the query's own)

@@ -97,6 +97,7 @@ def base_tree(args, fixture: dict, env: dict[str, str]) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    os.environ.setdefault("CLEAN_TREE_LIBRARY", "1")  # a canary starts with the repo's primitives (CLEAN_TREE_LIBRARY= for the empty skeleton)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--workload", required=True)
     parser.add_argument("--models", type=Path, required=True, help="the models config under test")

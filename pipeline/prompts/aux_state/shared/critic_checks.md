@@ -22,7 +22,8 @@ what goes wrong) or when the analysis leaves the cost unbounded and your estimat
   could be materially smaller at the same read and write speed, and name the smaller layout.
 * **A1 buildable.** Every facility the design relies on exists today in `substrate/`, `backends/<engine>/api/` or the
   primitive library (check the headers). Fails on a required runtime mechanism that does not exist (admission
-  control, memory reservation or accounting, draining or pinning versions): the implementer cannot add it.
+  control, memory reservation or accounting, draining or pinning versions): the implementer cannot add it. A primitive the
+  design needs that the catalogue lacks is not a failure when it is small and specified (see "A fix must be buildable").
 * **E1 exactness.** Multiplicity (duplicate join keys), NULLs, numeric widths at SF3000 (keys beyond
   2^31, sums beyond 64 bits), the engine's comparison semantics.
 * **C1 no answer cache.** The state is not a cache of final answers per binding.
@@ -38,3 +39,14 @@ grows with a table where the answer or the change does not, or a state or build 
 the budget). A gap the implementer or the optimizer closes with a local change is **not blocking**: a
 constant-factor size or speed improvement, a primitive that still has to be published or measured, a bound
 that can be tightened, a layout that could be smaller, wording. When in doubt it is not blocking.
+
+### A fix must be buildable
+
+Every `suggestion` of a blocking failure must be implementable with what exists (the primitives catalogue, the
+substrate, the engine backend's facilities) or with a small, clearly specified primitive addition (name it, its
+operations and their cost). If the cheapest correct fix needs a capability that does not exist (an order-statistic
+count no primitive provides, a runtime mechanism, a new engine hook), say so, and prefer a fix that does not: a weaker
+but sound bound, an early stop that stays off until its precondition holds, a plain scan for the rare case. A worst case
+within about twice the budget that such a fix leaves is recorded in the check as non-blocking (an optimization item),
+not demanded away. A design that can only be fixed with a missing capability that cannot be added in the query's
+files fails A1 as infeasible; a fix whose only form is a large new structure is not a blocking suggestion.
