@@ -680,7 +680,7 @@ def run_test_suite(
     if not change_request:  # the query's module is still the declining one: the harnesses must pass on it
         from accel_pipeline.engine_backend import check_conformance
 
-        check_conformance(pipeline_config, model_config, workload_name, workload, query, model_overrides)
+        check_conformance(pipeline_config, workload, query)
     return result
 
 

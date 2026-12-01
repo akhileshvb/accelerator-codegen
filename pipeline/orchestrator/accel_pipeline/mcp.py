@@ -274,9 +274,7 @@ def build_mcp_tool_callables(
         if owner in (HARNESS, BACKEND) and workload.get("engine_name"):
             record(pipeline_config.repo_root, sanitize_engine_name(str(workload["engine_name"])), {
                 "benchmark": str(workload.get("benchmark_name") or ""), "query": query, "scope": owner,
-                "helper": summary.strip()[:200], "reason": evidence.strip(),
-                # a harness revision is cheap, so an agent's word reopens it; the backend reopens only on a failed gate
-                **({"check": f"report_blocker:{stage}"} if owner == HARNESS else {})})
+                "helper": summary.strip()[:200], "reason": evidence.strip()})
         return "Blocker recorded. Stop now; the orchestrator takes over. Do not continue working."
 
     def ask_advisor(question: str) -> str:

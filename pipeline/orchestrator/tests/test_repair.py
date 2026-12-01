@@ -410,25 +410,28 @@ def test_a_blocker_on_the_frozen_suite_goes_to_the_tester_then_the_gates_rerun(w
     assert world.gate_calls == [["aux_correctness"]] and revisions == [False] and world.agent_messages == []
 
 
-def test_a_recorded_harness_defect_goes_to_host_bootstrap_before_the_next_check(world, monkeypatch):
-    from accel_pipeline import engine_backend
-
-    bootstraps = []
-    monkeypatch.setattr(engine_backend, "pending_harness_requests", lambda root, engine: "- **ties**")
-    monkeypatch.setattr(engine_backend, "run_host_bootstrap", lambda *a, **kw: bootstraps.append(kw["engine_name"]))
-    ctx = world.ctx()
-    ctx.workload = {**ctx.workload, "engine_name": "toyengine"}
-    assert repair_mod.revise_upstream(ctx) and bootstraps == ["toyengine"]
-
-
-def test_a_harness_defect_a_gate_finds_goes_to_host_bootstrap_without_an_agent_round(world, monkeypatch):
-    reported, revisions = [], [True]
+def test_a_harness_defect_a_gate_finds_is_recorded_and_stops_the_query_run(world, monkeypatch):
+    reported = []
     monkeypatch.setattr(repair_mod, "report_defect", lambda ctx, failure: reported.append(failure.source))
-    monkeypatch.setattr(repair_mod, "revise_upstream", lambda ctx: revisions.pop(0) if revisions else False)
+    monkeypatch.setattr(repair_mod, "revise_upstream", lambda ctx: pytest.fail("no host_bootstrap mid-run"))
     failed = GateResult("test_suite_validate", "fail", {"reason": "wrote no suite report", "owner": "harness"})
     world.gate_script = [([failed], failed)]
-    run_with_repair(world.ctx(), lambda: None, gates=["test_suite_validate"])
-    assert reported == ["gate:test_suite_validate"] and revisions == [] and world.agent_messages == []
+    with pytest.raises(StageStopped) as stopped:
+        run_with_repair(world.ctx(), lambda: None, gates=["test_suite_validate"])
+    assert reported == ["gate:test_suite_validate"] and stopped.value.reason.startswith("owner harness:")
+    assert world.agent_messages == []
+
+
+def test_a_harness_blocker_the_agent_raises_stops_the_run_without_a_second_record(world, monkeypatch):
+    monkeypatch.setattr(repair_mod, "report_defect", lambda ctx, failure: pytest.fail("report_blocker recorded it"))
+    monkeypatch.setattr(repair_mod, "revise_upstream", lambda ctx: pytest.fail("no host_bootstrap mid-run"))
+
+    def blocked():
+        raise StageFailure(Failure(kind="infra", stage="implementation", source="agent", owner="harness",
+                                   infra_reason=repair_mod.AGENT_BLOCKER, summary="differential rejects ties"))
+
+    with pytest.raises(StageStopped, match="owner harness"):
+        run_with_repair(world.ctx(), blocked)
 
 
 def test_a_harness_failure_in_host_bootstrap_is_repaired_by_its_own_agent(world, monkeypatch):
@@ -1015,3 +1018,4 @@ def test_a_required_gate_that_fails_keeps_the_owner_it_named(world):
     with pytest.raises(StageStopped) as stopped:
         run_with_repair(world.ctx(), attempt)
     assert stopped.value.reason.startswith("owner data:")
+

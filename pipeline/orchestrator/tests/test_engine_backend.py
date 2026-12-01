@@ -992,43 +992,36 @@ def test_an_existing_harness_that_passes_the_gate_needs_no_agent_run(tmp_path, m
     assert calls == {"stage": 0, "gates": 1}
 
 
-def _conformance(tmp_path, monkeypatch, statuses):
-    """check_conformance with the gate answering `statuses` in turn; returns (bootstrap runs, recorded requests)."""
+def _conformance(tmp_path, monkeypatch, status):
+    """check_conformance with the gate answering `status`; returns (bootstrap runs, recorded requests)."""
     import accel_pipeline.engine_backend as hb
     import accel_pipeline.gates as gates_run
 
-    answers = iter(statuses)
     monkeypatch.setattr(gates_run, "run_gate", lambda *a, **k: GateResult(
-        "harness_conformance", next(answers), {"reason": "diff_bin exited 1 on query 3", "log_tail": "boom"}))
+        "harness_conformance", status, {"reason": "diff_bin exited 1 on query 3", "log_tail": "boom"}))
     boots = []
     monkeypatch.setattr(hb, "run_host_bootstrap", lambda *a, **k: boots.append(k["engine_name"]))
     monkeypatch.setattr(hb, "host_bootstrap_dir", lambda root, engine: tmp_path)
     cfg = SimpleNamespace(repo_root=tmp_path)
     workload = {"workload_kind": "aux_state", "engine_name": "toydb", "benchmark_name": "toybench", "query_number": 3}
-    run = lambda: hb.check_conformance(cfg, None, "toybench_q3_aux", workload, 3)  # noqa: E731
+    run = lambda: hb.check_conformance(cfg, workload, 3)  # noqa: E731
     requests = lambda: [json.loads(l) for l in (tmp_path / "pipeline/artifacts/backend_additions/toydb.jsonl").read_text().splitlines()]  # noqa: E731
     return run, boots, requests
 
 
 def test_harnesses_that_pass_on_the_declining_module_need_no_repair(tmp_path, monkeypatch):
-    run, boots, _ = _conformance(tmp_path, monkeypatch, ["pass"])
+    run, boots, _ = _conformance(tmp_path, monkeypatch, "pass")
     run()
     assert boots == []
 
 
-def test_a_harness_failure_goes_to_host_bootstrap_as_a_request_and_is_checked_again(tmp_path, monkeypatch):
-    run, boots, requests = _conformance(tmp_path, monkeypatch, ["fail", "pass"])
-    run()
-    assert boots == ["toydb"]
-    [request] = requests()
-    assert request["scope"] == "harness" and request["query"] == 3 and "diff_bin exited 1" in request["reason"]
-
-
-def test_harnesses_that_keep_failing_stop_the_stage(tmp_path, monkeypatch):
-    run, boots, requests = _conformance(tmp_path, monkeypatch, ["fail", "fail", "fail"])
+def test_a_harness_failure_is_recorded_and_stops_the_query_run_without_running_host_bootstrap(tmp_path, monkeypatch):
+    run, boots, requests = _conformance(tmp_path, monkeypatch, "fail")
     with pytest.raises(StageStopped, match="harnesses fail on Q3"):
         run()
-    assert len(boots) == 2 and len(requests()) == 2 and "boom" in (tmp_path / "stop_report.md").read_text()
+    [request] = requests()
+    assert boots == [] and request["scope"] == "harness" and "diff_bin exited 1" in request["reason"]
+    assert "boom" in (tmp_path / "stop_report.md").read_text()
 
 
 @pytest.mark.parametrize("statuses, ran, failed", [

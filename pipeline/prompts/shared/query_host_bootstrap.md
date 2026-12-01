@@ -1,6 +1,6 @@
 # Workload harnesses (host bootstrap)
 
-Every engine has the same set of **workload harnesses**, made once by the `host_bootstrap` stage (pack: before the parallel workers; single query: before analysis), after the engine's backend exists. A query run never builds them: it registers its own files under `accelerators/{bench}/q{N}/{{engine_name}}/` and is validated by them.
+Every engine has the same set of **workload harnesses**, made once by the `host_bootstrap` stage (onboarding the engine: `--stage host_bootstrap`), after the engine's backend exists; they ship with the backend. A query run never builds them: it registers its own files under `accelerators/{bench}/q{N}/{{engine_name}}/` and is validated by them.
 
 `engine_name` is **required** (no silent default engine). Names come from the workload `engine_host` block. Stage prompt: `pipeline/prompts/host_bootstrap.md`.
 
@@ -20,7 +20,7 @@ Targets are declared in `backends/{{engine_name}}/tests/harness.cmake`. The modu
 ## Ownership
 
 - The `host_bootstrap` stage writes only `backends/{{engine_name}}/tests/harness/**`, `backends/{{engine_name}}/bench/**` and `backends/{{engine_name}}/tests/harness.cmake`. The rest of the backend belongs to the `engine_backend` run, other engines' backends to theirs, and query runs write only their own directory.
-- A query run that finds a defect or a missing helper in the backend or its harnesses **reports** it and does not edit `backends/`: `report_blocker` with `owner` `"harness"` (these workload harnesses) or `"backend"` (the engine backend) records it as a request to that owner, with no query names in its summary. A harness request is fixed by `host_bootstrap` before the query's next check; a backend request backed by a failing check goes to the engine backend's validation before the query's next check. Three more owners stop the run with a report naming them: `"engine"` (the engine itself, its source outside the repository), `"data"` (the workload's data or test cut) and `"pipeline"` (a gate or the orchestrator); `"infra"` is the machine or a provider. Every failing check names its owner (`Owner:` in the failure report); a failure with none is the query's.
+- A query run that finds a defect or a missing helper in the backend or its harnesses **reports** it and does not edit `backends/`: `report_blocker` with `owner` `"harness"` (these workload harnesses) or `"backend"` (the engine backend) records it as a request to that owner, with no query names in its summary. A harness request stops the query run with a report (the shipped harness is fixed by `--stage host_bootstrap`, then `--resume`), so report it only when no work-around exists in your own files; a backend request backed by a failing check goes to the engine backend's validation before the query's next check. Three more owners stop the run with a report naming them: `"engine"` (the engine itself, its source outside the repository), `"data"` (the workload's data or test cut) and `"pipeline"` (a gate or the orchestrator); `"infra"` is the machine or a provider. Every failing check names its owner (`Owner:` in the failure report); a failure with none is the query's.
 
 ## Do / don't
 
