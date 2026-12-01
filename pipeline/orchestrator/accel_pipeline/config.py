@@ -156,12 +156,19 @@ class NoProgressConfig:
     redirect_sec: float = 1200
     stages: dict[str, dict[str, float]] = field(default_factory=dict)
     # stage -> {gate, nudge_sec, redirect_sec}: the gate must pass during the turn by then (the stage's first working
-    # version); past nudge_sec the footer asks for it, past redirect_sec the turn is ended with a directed resume
+    # version); past nudge_sec the footer asks for it, past redirect_sec the turn is ended with a directed resume. Optional
+    # end_nudge_sec / end_sec: once the gate has passed, the turn must end within them (the exit gate measures; polish goes on)
     milestones: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def milestone_for(self, stage: str) -> tuple[str, float, float] | None:
         spec = dict(self.milestones).get(stage)
         return (str(spec["gate"]), float(spec.get("nudge_sec", 0)), float(spec.get("redirect_sec", 0))) if spec else None
+
+    def end_for(self, stage: str) -> tuple[float, float] | None:
+        """(nudge, end) seconds after the milestone gate passed by which the stage must reach its exit: the footer asks to end
+        the turn at the first, the turn is ended (a finish, not a failure) at the second."""
+        spec = dict(self.milestones).get(stage) or {}
+        return (float(spec.get("end_nudge_sec", 0)), float(spec.get("end_sec", 0))) if spec.get("end_sec") else None
 
     def for_stage(self, stage: str) -> tuple[float, float]:
         """(nudge, redirect) seconds of one stage."""

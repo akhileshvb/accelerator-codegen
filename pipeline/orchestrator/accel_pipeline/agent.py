@@ -591,9 +591,15 @@ class CodexExecBackend:
                     break
                 elif watched and (blocker := self._blocker_since(since)):
                     killed, reason, detail = BLOCKER_STOP, "blocker", blocker
-                elif clock is not None and clock.poll(rollout) == "redirect":
-                    killed = f"codex exec made no progress for {clock.idle_sec():.0f}s"
-                    reason, detail = "no_progress", clock.redirect_report()
+                elif clock is not None and (verdict := clock.poll(rollout)):
+                    if verdict == "end":  # the working version has been passing long enough: the exit gate measures the rest
+                        reason = "exit_gate"
+                        hand_over_polish(self._art_dir)
+                        _kill(proc)
+                        break
+                    if verdict == "redirect":
+                        killed = f"codex exec made no progress for {clock.idle_sec():.0f}s"
+                        reason, detail = "no_progress", clock.redirect_report()
                 if killed:
                     _kill(proc)
                     break
@@ -627,7 +633,8 @@ class CodexExecBackend:
         return ProgressClock(
             self._art_dir, self._pipeline_config.repo_root, query=self._query, stage=self._stage,
             pipeline_config=self._pipeline_config, nudge_sec=nudge, redirect_sec=redirect, started_wall=since,
-            sample_sec=max(0.05, min(15.0, (nudge or redirect) / 4)), milestone=milestone)
+            sample_sec=max(0.05, min(15.0, (nudge or redirect) / 4)), milestone=milestone,
+            end=self._pipeline_config.session.no_progress.end_for(self._stage) if milestone else None)
 
     def _exit_gate_passed(self, since: float) -> bool:
         """The stage's exit gate (config session.exit_gate) passed during this turn: its acceptance is met, so the
@@ -698,6 +705,10 @@ NUDGE = ("No progress for {minutes} min. In one short paragraph in the experimen
          "gate, the harness, the backend), call report_blocker now instead of investigating it.")
 MILESTONE_NOTE = ("{minutes} min in and {gate} has not passed. Reduce to the simplest correct form of the selected design "
                   "(read path and maintenance only), get {gate} passing on it now, and add anything else after.")
+HANDOFF_FILE = "optimization_handoff.md"
+HANDOFF_CHARS = 4000
+END_NOTE = ("quick_check has passed for {minutes} min. End the turn now: the exit gate measures, and the improvements still on "
+            "your list go to optimization, which keeps measured gains. Correctness repairs are not affected.")
 GUARDED_READS_NOTE = ("{count} shell reads of pipeline internals (orchestrator, gates, clean_tree, scripts) this "
                       "turn. A failure you cannot fix from your files is not yours to work around: call "
                       "report_blocker with the evidence.")
@@ -982,6 +993,8 @@ def footer(art: Path) -> str:
         lines.append(NUDGE.format(minutes=int(idle // 60)))
     if progress.get("milestone_late"):
         lines.append(MILESTONE_NOTE.format(gate=progress["milestone_late"], minutes=progress.get("milestone_minutes", 0)))
+    if progress.get("end_late_minutes"):
+        lines.append(END_NOTE.format(minutes=progress["end_late_minutes"]))
     reads = int(progress.get("guarded_reads") or 0)
     if reads > GUARDED_READ_LIMIT:
         lines.append(GUARDED_READS_NOTE.format(count=reads))
@@ -1018,13 +1031,22 @@ class _ReadCounter:
         return bool(_GUARDED_READ.search(" ".join(cmd) if isinstance(cmd, list) else str(cmd)))
 
 
+def hand_over_polish(art: Path) -> None:
+    """The turn was ended with improvements still pending: the advisor's last advice becomes the optimization stage's first
+    targets (`optimization_handoff.md`, which its attempt messages carry)."""
+    advice = str(read_json(art / "advisor_response.json").get("advice") or "").strip()
+    if advice:
+        (art / HANDOFF_FILE).write_text(advice[:HANDOFF_CHARS] + "\n", encoding="utf-8")
+
+
 class ProgressClock:
     """Samples what counts as progress during one agent turn; `poll()` says "", "nudge" or "redirect"."""
 
     def __init__(self, art: Path, repo_root: Path, *, query: int, stage: str, pipeline_config: Any,
                  nudge_sec: float, redirect_sec: float, started_wall: float, sample_sec: float = 15.0,
-                 milestone: tuple[str, float, float] | None = None) -> None:
+                 milestone: tuple[str, float, float] | None = None, end: tuple[float, float] | None = None) -> None:
         self.milestone, self.started_wall, self._late = milestone, started_wall, ""
+        self.end, self._passed_at, self._end_late = end, 0.0, 0
         self.art, self.repo_root = Path(art), Path(repo_root)
         self.query, self.stage, self.cfg = int(query), stage, pipeline_config
         self.nudge_sec, self.redirect_sec, self.sample_sec = nudge_sec, redirect_sec, sample_sec
@@ -1050,6 +1072,8 @@ class ProgressClock:
             self._publish()
         idle = now - self.last_progress
         late = self._milestone_lateness()
+        if self._end_lateness() == "end":
+            return "end"
         if self.redirect_sec and idle >= self.redirect_sec or late == "redirect":
             return "redirect"
         return "nudge" if self.nudge_sec and idle >= self.nudge_sec or late == "nudge" else ""
@@ -1062,13 +1086,22 @@ class ProgressClock:
         try:
             path = self.art / "gates" / f"{gate}.json"
             if path.stat().st_mtime >= self.started_wall and json.loads(path.read_text(encoding="utf-8")).get("status") == "pass":
-                self.milestone = None  # met
+                self.milestone, self._passed_at = None, path.stat().st_mtime  # met
                 return ""
         except (OSError, ValueError):
             pass
         elapsed = time.time() - self.started_wall
         self._late = gate if redirect and elapsed >= redirect or nudge and elapsed >= nudge else ""
         return "redirect" if redirect and elapsed >= redirect else "nudge" if nudge and elapsed >= nudge else ""
+
+    def _end_lateness(self) -> str:
+        """"", "nudge" or "end": how long the working version has been passing without the turn ending."""
+        if not (self.end and self._passed_at):
+            return ""
+        nudge, end = self.end
+        elapsed = time.time() - self._passed_at
+        self._end_late = round(elapsed / 60) if nudge and elapsed >= nudge else 0
+        return "end" if elapsed >= end else "nudge" if self._end_late else ""
 
     def idle_sec(self) -> float:
         return time.monotonic() - self.last_progress
@@ -1095,7 +1128,8 @@ class ProgressClock:
     def _publish(self) -> None:
         write_json(self.art / PROGRESS_FILE, {"last_progress": time.time() - self.idle_sec(),
                                           "guarded_reads": self._reads.count, "milestone_late": self._late,
-                                          "milestone_minutes": round((time.time() - self.started_wall) / 60)})
+                                          "milestone_minutes": round((time.time() - self.started_wall) / 60),
+                                          "end_late_minutes": self._end_late})
 
     def _owned_state(self) -> dict[str, str]:
         """{path: content signature} of the changed files this stage may write."""

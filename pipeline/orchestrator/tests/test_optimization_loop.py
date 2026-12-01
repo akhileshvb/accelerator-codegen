@@ -426,3 +426,12 @@ def test_an_iteration_aims_at_the_weakest_point_of_its_baseline_and_goes_structu
     assert "**write mix**" in first and "a structural move" in first and "10% writes: workload 0.7x, 30%" in first
     assert "a structural move" not in later and "fine tuning" in later
     assert _iteration(tmp_path, cfg=SimpleNamespace(performance=PerformanceConfig()), baseline=None).aim(1) == ""
+
+
+def test_the_attempt_aim_carries_what_the_implementation_handed_over(tmp_path):
+    from accel_pipeline.config import PerformanceConfig
+
+    (tmp_path / "optimization_handoff.md").write_text("1. size tasks to the cores\n2. top-k heap\n")
+    it = _iteration(tmp_path, cfg=SimpleNamespace(performance=PerformanceConfig()), baseline=None)
+    text = it.aim(1)
+    assert "first targets" in text and "top-k heap" in text

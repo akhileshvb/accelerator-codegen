@@ -1050,3 +1050,36 @@ def test_a_stage_milestone_nudges_then_redirects_until_its_gate_passes(tmp_path)
                                 milestone=("quick_check", 10, 20))
     (art / "gates" / "quick_check.json").unlink()
     assert clock.poll() == "nudge"
+
+
+def test_once_the_milestone_gate_passed_the_turn_must_end_soon_and_the_advice_goes_to_optimization(tmp_path):
+    import os
+
+    _git_repo(tmp_path)
+    art = tmp_path / "art"
+    (art / "gates").mkdir(parents=True)
+    passed = art / "gates" / "quick_check.json"
+    passed.write_text('{"status": "pass"}')
+    clock = agent.ProgressClock(art, tmp_path, query=1, stage="implementation", pipeline_config=_repo_config(tmp_path),
+                                nudge_sec=0, redirect_sec=0, started_wall=time.time() - 3600, sample_sec=0.05,
+                                milestone=("quick_check", 0, 0), end=(480, 900))
+    os.utime(passed, (time.time() - 60, time.time() - 60))  # passed a minute ago
+    assert clock.poll() == ""
+    os.utime(passed, (time.time() - 500, time.time() - 500))
+    clock._passed_at = passed.stat().st_mtime
+    assert clock.poll() == ""  # the footer, not the turn, asks at the first threshold
+    clock._publish()
+    assert "End the turn now" in agent.footer(art) and "8 min" in agent.footer(art)
+    clock._passed_at = time.time() - 901
+    assert clock.poll() == "end"
+    (art / "advisor_response.json").write_text('{"id": "x", "advice": "1. size tasks; 2. top-k heap"}')
+    agent.hand_over_polish(art)
+    assert "top-k heap" in (art / agent.HANDOFF_FILE).read_text()
+
+
+def test_the_end_milestone_is_off_without_its_setting(tmp_path):
+    from accel_pipeline.config import NoProgressConfig
+
+    assert NoProgressConfig(milestones={"implementation": {"gate": "quick_check"}}).end_for("implementation") is None
+    assert NoProgressConfig(milestones={"implementation": {"gate": "quick_check", "end_nudge_sec": 480, "end_sec": 900}}
+                            ).end_for("implementation") == (480.0, 900.0)

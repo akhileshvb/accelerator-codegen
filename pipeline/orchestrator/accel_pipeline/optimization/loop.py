@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from accel_pipeline.agent import MAIN, StageRunRequest, create_agent_backend, run_in_session
+from accel_pipeline.agent import HANDOFF_FILE, MAIN, StageRunRequest, create_agent_backend, run_in_session
 from accel_pipeline.config import (
     ModelConfig,
     PipelineConfig,
@@ -1228,7 +1228,10 @@ class _Iteration:
     def aim(self, attempt: int) -> str:
         """Where the attempt aims, from the best measured point of the baseline (see performance.attempt_focus)."""
         points = (self.baseline.median_metrics if self.baseline else {}).get("by_write_frequency_pct") or {}
-        return attempt_focus(points, attempt, self.cfg.performance)
+        handoff = self.art / HANDOFF_FILE
+        pending = ("Handed over by the implementation stage, which ended with these improvements undone: take them as your first "
+                   "targets, each as its own measured attempt.\n" + handoff.read_text(encoding="utf-8")) if handoff.is_file() else ""
+        return "\n\n".join(part for part in (attempt_focus(points, attempt, self.cfg.performance), pending) if part)
 
     def _worker_candidate(self, attempt: int, experimental_summary: str) -> Candidate:
         worker = self.worker
