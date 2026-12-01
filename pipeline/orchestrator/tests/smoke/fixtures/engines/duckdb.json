@@ -1,7 +1,9 @@
 {
   "base_sources": [
     "backends/{engine}",
-    ":(exclude)backends/{engine}/reference"
+    ":(exclude)backends/{engine}/reference",
+    "eval/harness/suite.hpp",
+    "eval/harness/float_bounds.hpp"
   ],
   "inputs": [
     "ACCEL_DUCKDB_ROOT"
