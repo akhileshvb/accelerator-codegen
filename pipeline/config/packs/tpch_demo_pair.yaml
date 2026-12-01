@@ -1,0 +1,21 @@
+# The demo's parallel run: two TPC-H queries generated at once, one worker each, on a shared tree.
+#   python -m accel_pipeline.pack --pack tpch_demo_pair [--mode verus] [--models-config pipeline/config/models-demo.yaml]
+
+pack_id: tpch_demo_pair
+display_name: TPC-H Q6 + Q14 (demo pair)
+engines: [duckdb]
+concurrency: 2
+stage: all
+resume: true
+models_config: pipeline/config/models-demo.yaml
+
+workload_template: ["tpch_q{q}_aux"]
+
+queries: [6, 14]
+
+isolation:
+  mode: shared_tree_separate_builds
+  build_dir_template: "build-release-{worker_id}"
+  codex_home_template: "pipeline/.codex/workers/{worker_id}"
+  shared_file_lease: true
+  stage_barriers: false

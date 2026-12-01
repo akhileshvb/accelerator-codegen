@@ -88,5 +88,5 @@ stages:
   verus_kernel_proofs: sol
   verus_kernel_fix: sol
   verus_kernel_advisor: sol
-  verus_opt_worker: luna
+  verus_opt_worker: sol
   verus_audit: luna
