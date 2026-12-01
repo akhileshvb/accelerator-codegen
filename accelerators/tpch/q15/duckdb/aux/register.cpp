@@ -89,7 +89,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{15,
                           core::AuxDate{::duckdb::Date::EpochDays(
                               ::duckdb::Date::FromString("1994-11-01"))})}},
      1,
-     false,
      BuildTpchQ15Probe,
      core::kTpchQ15CostModel,
      "SELECT s_suppkey, s_name, s_address, s_phone, total_revenue "

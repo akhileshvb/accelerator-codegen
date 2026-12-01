@@ -84,7 +84,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{3,
      "ORDER BY n.adsh LIMIT 1",
      {{core::AuxValue::Null(core::AuxType::Int64), core::AuxValue::Null(core::AuxType::String)}},
      1,
-     false,
      BuildSecEdgarQ3Probe,
      core::kSecEdgarQ3CostModel,
      "SELECT s.name, s.cik, SUM(n.value) AS total_value FROM num n JOIN sub s ON "

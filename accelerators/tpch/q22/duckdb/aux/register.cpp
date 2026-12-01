@@ -84,7 +84,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{22,
        core::AuxValue::Of(core::AuxType::String, std::string{"22"}),
        core::AuxValue::Of(core::AuxType::String, std::string{"32"})}},
      kCustomerTable,
-     false,
      BuildTpchQ22Probe,
      core::kTpchQ22CostModel,
      "SELECT cntrycode, COUNT(*) AS numcust, SUM(c_acctbal) AS totacctbal "

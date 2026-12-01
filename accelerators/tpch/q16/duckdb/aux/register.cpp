@@ -93,7 +93,6 @@ const SharedQueryRegistrar kEntry{SharedQueryCatalogEntry{16,
        core::AuxValue::Of(core::AuxType::Int64, int64_t{22}),
        core::AuxValue::Of(core::AuxType::Int64, int64_t{33})}},
      3,
-     false,
      BuildTpchQ16Probe,
      core::kTpchQ16CostModel,
      "SELECT p_brand, p_type, p_size, COUNT(DISTINCT ps_suppkey) AS supplier_cnt "
