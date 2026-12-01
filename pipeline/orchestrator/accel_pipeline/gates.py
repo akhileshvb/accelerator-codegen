@@ -1890,7 +1890,7 @@ def full_scale_defect(sweep_scaling: dict[str, Any]) -> str:
     short to judge."""
     at_n, at_1 = float(sweep_scaling.get("build_ms_at_N") or 0.0) / 1e3, float(sweep_scaling.get("build_ms_at_1") or 0.0) / 1e3
     threads = int(sweep_scaling.get("threads") or 0)
-    if threads < MIN_THREADS or not at_n or at_1 / at_n >= SCALING_FLOOR:
+    if threads < MIN_THREADS or not at_n or at_1 < MIN_TIMED_BUILD_S or at_1 / at_n >= SCALING_FLOOR:
         return ""
     return _not_scaling(at_n, at_1, threads, "in the last bench sweep on the full iteration database")
 

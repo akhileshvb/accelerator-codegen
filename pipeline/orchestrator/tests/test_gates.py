@@ -841,6 +841,7 @@ def test_a_subset_build_too_short_to_time_is_judged_on_the_last_sweeps_full_scal
     assert "6.58 s at 8 threads vs 6.93 s at 1 (1.1x)" in defect and "full iteration database" in defect and "core::PartitionedBuild" in defect
     assert gates.build_report(reports, sweep_scaling={**SF1_SERIAL, "build_ms_at_N": 1200.0}, **kwargs)[1] == ""
     assert gates.build_report(reports, sweep_scaling={**SF1_SERIAL, "threads": 2}, **kwargs)[1] == ""
+    assert gates.build_report(reports, sweep_scaling={**SF1_SERIAL, "build_ms_at_1": 400.0, "build_ms_at_N": 370.0}, **kwargs)[1] == ""  # mostly fixed cost
     assert gates.build_report(reports, **kwargs)[1] == ""
     assert gates.build_report(reports, sweep_scaling=SF1_SERIAL, **{**kwargs, "expected_scaling": False})[1] == ""
 
