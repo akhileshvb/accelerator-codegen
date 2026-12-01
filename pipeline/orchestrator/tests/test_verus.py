@@ -633,6 +633,36 @@ def test_the_weakest_axis_is_named_and_a_collapse_on_one_axis_blocks_an_accept()
     assert stages.regressed_axis(best, {**faster_reads, "mixes": best["mixes"]}, 15) == ""
 
 
+def test_the_proof_library_counts_what_this_workload_published_since(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctx.pipeline_root = str(tmp_path)
+    log = tmp_path / "verus" / "prooflib_provenance.jsonl"
+    log.parent.mkdir()
+    rows = [{"ts": 10, "query": 21, "workload": "w", "added_lines": 30}, {"ts": 90, "query": 21, "workload": "w", "added_lines": 12},
+            {"ts": 95, "query": 21, "workload": "w", "added_lines": 8}, {"ts": 95, "query": 3, "workload": "w", "added_lines": 99}]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert actions.published_lines(ctx, 50) == 20 and actions.published_lines(ctx, 100) == 0
+
+
+def test_the_closing_summary_reports_speedups_proofs_stage_times_and_the_stop(tmp_path):
+    from accel_pipeline.verus import stages, summary
+
+    ctx = _watch_ctx(tmp_path)
+    state = stages.VerusState(
+        opt={"history": [{"outcome": "accepted"}, {"outcome": "rejected: x"}], "stopped": "4 attempts without an accepted improvement",
+             "baseline_bench": {"read_speedup": 8.6, "mixes": [{"write_fraction": 0.05, "speedup": 4.3}]}},
+        proof={"fix_rounds": 3, "advisor_consults": 1, "stall_escalations": 1, "published_lines": 40},
+        stage_seconds={"kernel_code": 600.0, "kernel_proofs": 1500.0})
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    (ctx.art / "audit_report.json").write_text(json.dumps(
+        {"verdict": "pass", "bench_verus": {"read_speedup": 13.1, "mixes": [{"write_fraction": 0.05, "speedup": 6.2}]}}))
+    watch.record_verify(ctx, {"errors": 0, "verified": 154, "seconds": 13.0})
+    text = summary.build(ctx, state, 3725.0, 0.0)
+    for want in ("Verdict: pass; wall 62m05s", "reads 13.10x; 5% writes 6.20x", "reads 8.60x; 5% writes 4.30x", "2 attempts, 1 accepted",
+                 "stopped: 4 attempts", "154 verified, 0 errors", "advisor consults 1", "40 lines published", "kernel_proofs: 25m00s"):
+        assert want in text, want
+
+
 def test_random_params_added_once_to_frozen_tests(tmp_path):
     ctx = _pctx(tmp_path)
     (Path(ctx.ws) / "tests").mkdir(parents=True)

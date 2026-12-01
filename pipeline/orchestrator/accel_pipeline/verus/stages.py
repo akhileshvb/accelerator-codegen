@@ -31,6 +31,7 @@ present).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -50,8 +51,8 @@ from typing import Any
 
 from accel_pipeline.agent import StageRunRequest, create_agent_backend
 from accel_pipeline.config import make_model_id, read_json
-from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage, usage_table
-from accel_pipeline.verus import STAGES, actions, watch
+from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage
+from accel_pipeline.verus import STAGES, actions, summary, watch
 from accel_pipeline.verus.checks import CHECKS, EXECUTING_CHECKS
 from accel_pipeline.verus.context import (
     Draw,
@@ -89,7 +90,8 @@ class VerusState:
     tests_session: str = ""  # the tests agent's codex session (the design-targeted delta resumes it)
     kernel_session: str = ""  # the kernel agent's codex session (gate failures go back to it)
     kernel_restarts: int = 0  # fresh, simpler kernels after a design proved too hard to prove
-    proof: dict[str, int] = field(default_factory=dict)  # fix_rounds, advisor_consults, stall_escalations
+    proof: dict[str, int] = field(default_factory=dict)  # fix_rounds, advisor_consults, stall_escalations, published_lines
+    stage_seconds: dict[str, float] = field(default_factory=dict)  # wall per stage (and kernel phase), summed over resumes
     done: list[str] = field(default_factory=list)  # stages already run inside an earlier parallel group
     opt: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
@@ -138,6 +140,16 @@ class Run:
     dry_run: bool
     tests_settled: threading.Event = field(default_factory=threading.Event)  # the tests stage finished or failed
     tests_delta_settled: threading.Event = field(default_factory=threading.Event)  # the design-targeted tests were added, or not
+
+    @contextlib.contextmanager
+    def timed(self, key: str):
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            with _STATE_LOCK:
+                self.state.stage_seconds[key] = round(self.state.stage_seconds.get(key, 0.0) + time.monotonic() - started, 1)
+                self.state.save(self.ctx)
 
     def count(self, key: str) -> None:
         with _STATE_LOCK:
@@ -981,35 +993,37 @@ def kernel(r: Run) -> None:
     if "kernel_code" in r.state.done and sid and not r.dry_run:
         r.note("kernel code already passes the tests; continuing the proofs in the saved session")
     else:
-        res = r.agent("verus_kernel", "04_kernel.md",
-                      note + "Implement the kernel in crate/src (code first; no proofs yet).", tolerate_timeout=True)
-        note = ""
-        if r.dry_run:
-            r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "(dry run)")
-            return
-        sid = res.session_id
-        r.state.kernel_session = sid
-        r.save()
-        gates = r.gate("kernel_code_gates", _kernel_gates(r, proofs=False))
-        gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel code", session=("verus_kernel", sid),
-                          proofs=False)
-        if not gates["ok"]:
-            raise PipelineStop("the kernel's code does not pass the tests: " + _brief(gates, 3000))
-        r.mark_done("kernel_code")
-        r.note("kernel code passes the tests (unverified); proving it")
+        with r.timed("kernel_code"):
+            res = r.agent("verus_kernel", "04_kernel.md",
+                          note + "Implement the kernel in crate/src (code first; no proofs yet).", tolerate_timeout=True)
+            note = ""
+            if r.dry_run:
+                r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "(dry run)")
+                return
+            sid = res.session_id
+            r.state.kernel_session = sid
+            r.save()
+            gates = r.gate("kernel_code_gates", _kernel_gates(r, proofs=False))
+            gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel code", session=("verus_kernel", sid),
+                              proofs=False)
+            if not gates["ok"]:
+                raise PipelineStop("the kernel's code does not pass the tests: " + _brief(gates, 3000))
+            r.mark_done("kernel_code")
+            r.note("kernel code passes the tests (unverified); proving it")
     proof_task = note + render(r.ctx, "04c_kernel_proofs.md")
-    if sid:
-        # the proofs continue the code's session, on the proofs' model (verus_kernel_proofs)
-        res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True, watch_proofs=True)
-    else:
-        res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True,
-                      watch_proofs=True)
-    session = ("verus_kernel_proofs", res.session_id or sid)
-    r.state.kernel_session = session[1]
-    r.save()
-    gates = r.gate("kernel_gates", _kernel_gates(r))
-    gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session, watched=True,
-                      stuck=res.stalled)
+    with r.timed("kernel_proofs"):
+        if sid:
+            # the proofs continue the code's session, on the proofs' model (verus_kernel_proofs)
+            res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True, watch_proofs=True)
+        else:
+            res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True,
+                          watch_proofs=True)
+        session = ("verus_kernel_proofs", res.session_id or sid)
+        r.state.kernel_session = session[1]
+        r.save()
+        gates = r.gate("kernel_gates", _kernel_gates(r))
+        gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session, watched=True,
+                          stuck=res.stalled)
     # a kernel that is nearly proved is not thrown away: it stops for review (resume continues its session)
     # -- and neither is one that verifies and fails a later gate (tests, snapshots, cost)
     near = (gates.get("stage") == "verify" and 0 <= int(gates.get("errors", -1)) <= int(
@@ -1328,7 +1342,7 @@ def _optimization(r: Run) -> None:
         actions.freeze_runner(ctx, "best")
         o.update(best_snapshot="best", best_score=(s1 + s2) / 2, noise_pct=abs(s1 - s2) / ((s1 + s2) / 2) * 100,
                  best_verify_seconds=b.get("verify_seconds") or 1.0, structural_moves=0, attempt=0,
-                 best_bench=b1, history=[])
+                 best_bench=b1, baseline_bench=b1, history=[])
         prof = actions.profile(ctx)
         st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else ["read path", "maintenance"]
         o["profile"] = prof
@@ -1371,6 +1385,7 @@ def _optimization(r: Run) -> None:
         stop, why = should_stop(st, cfg)
         if stop:
             r.note(f"optimization stops: {why}")
+            o["stopped"] = why
             break
         o["attempt"] = n = int(o.get("attempt", 0)) + 1
         mixes = random.Random(n).sample(opt.get("bench", {}).get("write_mix_choices", [0.01, 0.05, 0.1]),
@@ -1397,6 +1412,7 @@ def _optimization(r: Run) -> None:
             stop, why = should_stop(st, cfg, saturated_claim=True)
             if stop:
                 r.note(f"optimization stops: {why}")
+                o["stopped"] = why
                 restore_kernel(ctx, "best")
                 break
             message = f"Your OPTIMIZATION_SATURATED claim was not accepted: {why}"
@@ -1536,8 +1552,9 @@ def audit(r: Run) -> None:
         audit_draw = new_draw(ctx, "audit")  # a fresh draw, shared by the two audit benches
         _, report["bench_verus"] = _full_bench(r, "audit_verus", draw=audit_draw)
         mixes = [float(x) for x in ctx.setting("optimization.bench.write_mix_choices", [0.01, 0.05, 0.1])]
-        report["bench_cpp_store"] = actions.bench(ctx, mixes, store="cpp", tag="audit_cpp", draw=audit_draw)
-        report["optimization"] = {k: v for k, v in r.state.opt.items() if k not in ("stop", "best_bench")}
+        if ctx.setting("audit.bench_cpp_store", False):
+            report["bench_cpp_store"] = actions.bench(ctx, mixes, store="cpp", tag="audit_cpp", draw=audit_draw)
+        report["optimization"] = {k: v for k, v in r.state.opt.items() if k not in ("stop", "best_bench", "baseline_bench")}
         ok = (not report["frozen_changed"] and report["trusted_base"]["ok"] and b.get("ok")
               and report["verus_store"]["ok"] and report["cpp_store"]["ok"] and report["fault_selfcheck"]["ok"]
               and report["glue_contract"]["ok"])
@@ -1601,21 +1618,25 @@ def run_verus_pipeline(
             state.stage = name
             state.save(ctx)
         try:
-            STAGE_FUNCS[name](run)
+            with run.timed(name):
+                STAGE_FUNCS[name](run)
         except PipelineStop as exc:
             run.note(f"stopped in {name}: {exc}")
             print(f"verus pipeline stopped in {name}: {exc}", file=sys.stderr)
-            _print_usage(ctx, t0)
+            _print_summary(ctx, state, t0, dry_run)
             return 1
     if not dry_run and stage == "all":
         state.stage = "done"
         state.save(ctx)
     print("verus pipeline complete" + (" (dry run)" if dry_run else ""), file=sys.stderr)
-    _print_usage(ctx, t0)
+    _print_summary(ctx, state, t0, dry_run)
     return 0
 
 
-def _print_usage(ctx: VerusContext, since: float) -> None:
-    """Agent usage of this run, per stage (from the run log's stage_complete events)."""
-    if table := usage_table(ctx.root, ctx.query, {"benchmark_name": ctx.benchmark, "engine_name": ctx.engine}, since):
-        print("agent usage (cost estimated from per-token prices):\n" + table, file=sys.stderr)
+def _print_summary(ctx: VerusContext, state: VerusState, since: float, dry_run: bool) -> None:
+    """The closing summary (speedups, proofs, time per stage, cost): printed, and kept as run_summary.md."""
+    if dry_run:
+        return
+    text = summary.build(ctx, state, time.time() - since, since)
+    (ctx.art / "run_summary.md").write_text(text, encoding="utf-8")
+    print(text, file=sys.stderr)

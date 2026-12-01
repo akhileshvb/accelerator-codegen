@@ -88,6 +88,10 @@ optimization:
     read_score_weight: 0.75
     write_score_weight: 0.25
 
+# The audit re-runs the correctness gates on both stores and benchmarks the final kernel on a fresh draw.
+audit:
+  bench_cpp_store: false        # also bench the kernel on the C++ store (two more full benches; informational)
+
 # A kernel that passes its tests is measured briefly on SF1 (code first, and again once proved): the tests'
 # database is too small to show per-write copies of the state or whole-state scans per read.
 cost_check:
