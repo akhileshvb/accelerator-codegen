@@ -2,11 +2,17 @@
 
 Build the design in the analysis below as a correct, fast, parallel, thread-safe module with copy-on-write state, sized for SF3000.
 
-## The first version is the analysed design, all of it
+## Working first: a passing `quick_check` about 10 minutes into the stage
 
-- **State:** each component lives in the primitive its `state_storage` entry names. Reuse catalogued primitives (`primitives_used`); publish each proposed one with `primitive_publish` before using it (generic, tested, additions only; `cow_primitives.md`). No private COW containers, no deep copy of state per commit.
-- **Reads:** follow `composition_rule`, apply the same predicates as the SQL fallback, and answer every value of every parameter exactly (NULL included). Call `RecordPartitionsRead(units, bytes)` once per read with what it visited.
-- **Writes:** every write gets the action `mutation_coverage` gives it. A `supported_delta` write is a touched-path COW update whose cost follows the touched rows. A rebuild or resync for it is a defect, not a first draft, even when the subset checks pass: at full scale it makes every write a full scan. Rebuilds exist only where the analysis lists them or the cost model (`ChooseMaintenance`, honest `MaintenanceRequest`) picks one for a refresh-sized batch. A write that duplicates a key the query joins or groups on gets the exact answer (handled, or SQL fallback while keys are not unique).
+The orchestrator expects a correct accelerator that passes `quick_check` early (it nudges you at 10 minutes without one and ends the turn with a directed resume at 20). Build in two steps.
+
+**Step 1, the working version (until `quick_check` is green).** The selected design in its simplest correct form: its state in the primitives its `state_storage` names, the read following `composition_rule` exactly (same predicates as the SQL fallback, every parameter value answered, NULL included), every write given the action `mutation_coverage` gives it, built through the partitioned build. Nothing else yet: no secondary index, no second read path or cost-based dispatch, no early-stop refinement, no SIMD. Leave out anything the critic's notes, the analysis's `performance_hypotheses` or its "later" items put after the base design: those are optimization work. Reuse catalogued primitives; a primitive a component needs and the catalogue lacks is written and published (`primitive_publish`; generic, tested, additions only; `cow_primitives.md`), but only the operations the working version calls, in its simplest correct form (no tuning, no variants), and one at a time: if one takes more than a few minutes, use a simpler catalogued primitive with a coarser unit and note the gap for optimization. If a capability the design needs does not exist, build the working version without it (a plain scan or a bound that needs no new primitive) and record it.
+
+**Step 2, the rest of the design (after `quick_check` is green).**
+
+- **State:** every component in the primitive its `state_storage` entry names; no private COW containers, no deep copy of state per commit.
+- **Reads:** call `RecordPartitionsRead(units, bytes)` once per read with what it visited.
+- **Writes:** a `supported_delta` write is a touched-path COW update whose cost follows the touched rows. A rebuild or resync for it is a defect (also in step 1: at full scale it makes every write a full scan), except where the analysis lists one or the cost model (`ChooseMaintenance`, honest `MaintenanceRequest`) picks it for a refresh-sized batch. A write that duplicates a key the query joins or groups on gets the exact answer (handled, or SQL fallback while keys are not unique).
 - **Parallel and thread-safe:** build through `core::PartitionedBuild` and the scan role's partitioned scan; data-proportional work in `Execute`, build and maintenance splits with `ParallelReduce` / `ParallelEach`, with identical results at any thread count including 1. Thread caps come only from the substrate's thread budget (`ACCEL_AUX_THREADS`, and `ACCEL_AUX_READ_THREADS` / `_BUILD_THREADS` / `_MAINT_THREADS` per phase); never a hard-coded or hardware-derived count. Maintenance does its engine lookups first, serially. A serial build or refresh is a defect.
 - **Scale:** containers sized from table statistics / `DataScaleRows()`, 64-bit keys, offsets and counts (narrow only with a checked cast), sums in 128 bits, exact decimals (`scale_factor_contract.md`).
 - **Low level:** SIMD inner loops with a scalar fallback, cache-conscious layout, branch-free predicates, prefetch, no per-row allocation (`low_level_execution.md`). Target: reads at least 20x faster than the engine's own SQL for the same binding.
@@ -55,7 +61,7 @@ Full analysis: `{{full_analysis_path}}` (re-read the part you are implementing) 
 
 ## Done when
 
-`quick_check` (plain and thread-sanitized) is green with no rebuild-like write and a scaling build, your oracle test passes, the scale verification set of `scale_factor_contract.md` ran (shifted-key and inflated-value databases with writes, at 1 and N threads), and every item above is implemented. Then end your turn: the orchestrator runs the exit checks and sends you anything that fails.
+`quick_check` (plain and thread-sanitized) is green with no rebuild-like write and a scaling build, your oracle test passes, the scale verification set of `scale_factor_contract.md` ran (shifted-key and inflated-value databases with writes, at 1 and N threads), and step 2 is implemented, except what the critic's notes or the analysis put into optimization. Then end your turn: the orchestrator runs the exit checks and sends you anything that fails.
 
 {{shared_docs_reference}}
 
