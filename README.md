@@ -97,6 +97,8 @@ accel smoke --workload tpch_q14_aux --engine <engine>   # scripted agent, no mod
 accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-demo.yaml   # real models, costs money
 ```
 
+For a demo-length run (about 1.5 h instead of 4) cap the optimization stage: `ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN=45 accel canary ...`; it still stops earlier on a plateau, and the default budget is 120 min.
+
 `models-demo.yaml` runs Sol for implementation, validation, optimization, crash repair, the advisor and the Verus kernel steps, and
 Luna for analysis, its critic (at medium effort), tests, host bootstrap and the reviews; `models-sol.yaml` and `models-luna.yaml` run one
 family throughout.

@@ -960,15 +960,40 @@ def run_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) ->
                   f"- first sweep ({history[0].get('change_kind')}): {_sweep_line(history[0])}",
                   f"- final audit sweep: {_sweep_line(summary)}",
                   f"- optimization attempts: {len(attempts)}, kept {sum(1 for a in attempts if a.get('accepted') or a.get('kept'))}", ""]
-    events = [json.loads(l) for l in events_path(repo_root, query, workload).read_text(encoding="utf-8").splitlines() if l.strip()] \
-        if events_path(repo_root, query, workload).is_file() else []
-    stamps = [_epoch(e["ts"]) for e in events if e.get("ts")]
-    table = usage_table(repo_root, query, workload)
-    lines += ["## Time and cost", "", f"- elapsed: {(max(stamps) - min(stamps)) / 60:.0f} min" if stamps else "- elapsed: unknown",
-              "", "```", table or "(no stage events)", "```", ""]
+    lines += ["## Time and cost", "", *_time_and_cost(repo_root, query, workload), ""]
     text = "\n".join(lines)
     (art / "run_summary.md").write_text(text, encoding="utf-8")
     return text
+
+
+def _time_and_cost(repo_root: Path, query: int, workload: dict[str, Any] | None) -> list[str]:
+    """Wall minutes per stage (stage_start to stage_complete, as TIMELINE.md has them) and the cost of the codex sessions
+    (tokens and USD per model, from the rollouts: the stage events carry no usage in a real run)."""
+    events = events_path(repo_root, query, workload)
+    if not events.is_file():
+        return ["(no stage events)"]
+    now = dt.datetime.now(dt.timezone.utc)
+    wall: collections.Counter = collections.Counter()
+    models: dict[str, str] = {}
+    first = last = None
+    for stage in read_stages(str(events)):
+        wall[stage.name] += ((stage.end or now) - stage.start).total_seconds()
+        models.setdefault(stage.name, stage.model.split("/")[-1])
+        first, last = min(first or stage.start, stage.start), max(last or stage.start, stage.end or now)
+    out = [f"- elapsed {_minutes((last - first).total_seconds()) if first else '?'} min; in stages {_minutes(sum(wall.values()))} min", ""]
+    out += [f"- {name} ({models[name]}): {_minutes(seconds)} min" for name, seconds in wall.items()]
+    _, _, sessions = run_files(repo_root)
+    _, rollout_models = read_rollouts(sessions)
+    costs = read_costs(sessions, rollout_models)
+    priced = [usd for *_, usd in costs if usd is not None]
+    per_model: dict[str, list[float]] = {}
+    for model, _, tokens, usd in costs:
+        row = per_model.setdefault(model, [0, 0.0])
+        row[0] += tokens
+        row[1] += usd or 0.0
+    out += ["", f"- cost ${sum(priced):.2f}" + ("" if len(priced) == len(costs) else f" (+{len(costs) - len(priced)} unpriced sessions)"),
+            *[f"  - {model}: {int(tokens):,} tokens, ${usd:.2f}" for model, (tokens, usd) in per_model.items()]]
+    return out
 
 
 def _sweep_line(sweep: dict[str, Any]) -> str:

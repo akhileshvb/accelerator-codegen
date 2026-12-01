@@ -1362,7 +1362,7 @@ def _last_sweep_scaling(art: Path) -> dict[str, Any]:
 
 
 def _plain_report(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, cuts: CutDatasets,
-                  instance: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
+                  instance: dict[str, str], measure: bool = True) -> tuple[dict[str, Any], list[str]]:
     """(the compact report of a passing plain check, the defects it shows): rebuild-on-write, writes and a build that
     would not fit the gates, a build that does not scale with threads; then the reads and perf counters."""
     art = query_artifacts_dir(pipeline_config.repo_root, query, workload=workload)
@@ -1385,7 +1385,7 @@ def _plain_report(pipeline_config: PipelineConfig, workload: dict[str, Any], que
         report["writes_total"] = projection.summary()
         if projection.over:
             defects.append(f"{projection.summary()}: the full gate would time out. Costliest: {projection.worst}")
-    measured, points = _measure(pipeline_config, workload, query, instance)
+    measured, points = _measure(pipeline_config, workload, query, instance) if measure else ({}, {})
     report.update(measured)
     actions, written = _write_facts(pipeline_config, workload, query, reports)
     if line := actions_line(actions):
@@ -1475,7 +1475,7 @@ def prepare_inner_loop(pipeline_config: PipelineConfig, workload: dict[str, Any]
 
 
 def run_quick_check(pipeline_config: PipelineConfig, workload: dict, query: int, *, targets: list[str] | None = None,
-                    differential: bool = True, sanitizer: str = "", threads: int = 4) -> QuickResult:
+                    differential: bool = True, sanitizer: str = "", threads: int = 4, measure: bool = True) -> QuickResult:
     """Build the query's targets (skipped when unchanged), run its tests, and, when `differential`,
     the SQL-vs-accelerator differential on the subset dataset. `targets` are extra build targets
     (the agent's own test binaries) that are built and run. A tree unchanged since the last passing
@@ -1484,7 +1484,10 @@ def run_quick_check(pipeline_config: PipelineConfig, workload: dict, query: int,
     `sanitizer` ("thread" or "address") builds in an instrumented build dir of the worker's own (incremental),
     runs the same steps with every phase of the thread budget at `threads`, and reports the sanitizer findings:
     only reports with a frame in the query's own directory fail the check, the rest is counted as
-    infrastructure. A host that cannot build the variant reports "not applicable"."""
+    infrastructure. A host that cannot build the variant reports "not applicable".
+
+    `measure=False` leaves out the bench measurements (read, write-mix points, counters): the optimization stage measures
+    through run_quick_benchmark and its attempt gates, and the check only guards correctness there."""
     if sanitizer and sanitizer not in SANITIZERS:
         return QuickResult(status="fail", summary=f"sanitizer must be one of {SANITIZERS}, not {sanitizer!r}")
     quick = pipeline_config.quick_tier
@@ -1493,7 +1496,7 @@ def run_quick_check(pipeline_config: PipelineConfig, workload: dict, query: int,
     if workload.get("workload_kind") != "aux_state":
         return QuickResult(status="skip", summary="quick_check covers aux-state workloads")
     extra_targets = list(targets or [])
-    stamp = _result_stamp(pipeline_config, workload, query, extra_targets, differential, sanitizer, threads)
+    stamp = _result_stamp(pipeline_config, workload, query, [*extra_targets, f"measure={measure}"], differential, sanitizer, threads)
     passed_path = _passed_stamp_path(pipeline_config, workload, query)
     admits = differential and not sanitizer  # only the plain run with the differential opens the heavy gates
     if stamp and passed_path.is_file() and passed_path.read_text(encoding="utf-8") == stamp:
@@ -1532,7 +1535,9 @@ def run_quick_check(pipeline_config: PipelineConfig, workload: dict, query: int,
         failure = _failure(result.data, timings)
         return QuickResult(status="fail", phase_timings=timings, failure=failure, summary=failure.summary)
     instance = {} if sanitizer else {k: str(result.data[k]) for k in INSTANCE_KEYS if result.data.get(k)}
-    report, defects = _plain_report(pipeline_config, workload, query, cuts, instance) if admits else ({}, [])
+    measured_at = time.monotonic()
+    report, defects = _plain_report(pipeline_config, workload, query, cuts, instance, measure) if admits else ({}, [])
+    timings["report"] = round(time.monotonic() - measured_at, 3)
     if defects:
         passed_path.unlink(missing_ok=True)
         failure = Failure(kind="code", stage=QUICK_GATE, source=QUICK_GATE, summary=f"quick_check: {defects[0]}",
@@ -1552,9 +1557,12 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
     """run_profile: samples of the read, write and build paths as JSON, on the subset in the quick_check's instance or
     (scale "full") on the full gate dataset in an instance of its own. A tree that does not pass the plain check, or a
     profiler that cannot run, is a failure to fix or report; a server engine is not applicable."""
+    cache = _passed_stamp_path(pipeline_config, workload, query).with_name(PROFILE_CACHE_FILE)
+    best = _best_valid_version(pipeline_config, workload, query, scale)
+    if best and (cached := _read_profile_cache(cache, "", best)):
+        return cached  # the tree is the accepted version, profiled already: attempts that were reverted leave it so
     checked = run_quick_check(pipeline_config, workload, query, differential=False)
     instance = saved_report(pipeline_config, workload, query).get("instance")
-    cache = _passed_stamp_path(pipeline_config, workload, query).with_name(PROFILE_CACHE_FILE)
     key = _result_stamp(pipeline_config, workload, query, [f"run_profile:{scale}:{PROFILE_SECONDS}"], False)
     cached = _read_profile_cache(cache, key)
     if checked.status == "pass" and cached:
@@ -1581,17 +1589,28 @@ def profile_hot_spots(pipeline_config: PipelineConfig, workload: dict[str, Any],
     result = json.dumps({"status": "pass", "scale": scale,
                          **{f"{path}_path": perf_bench.render_for_agent(p).splitlines() for path, p in profiles.items()}}, indent=2)
     if key:
-        cache.write_text(json.dumps({"key": key, "result": result}), encoding="utf-8")
+        cache.write_text(json.dumps({"key": key, "best": best, "result": result}), encoding="utf-8")
     return result
 
 
-def _read_profile_cache(path: Path, key: str) -> str:
+def _best_valid_version(pipeline_config: PipelineConfig, workload: dict[str, Any], query: int, scale: str) -> str:
+    """Names the optimization stage's accepted version when the tree is exactly it ("" otherwise): its profile holds for any
+    tree that equals it, whatever scratch files the reverted attempts left in the query's directory."""
+    art = query_artifacts_dir(pipeline_config.repo_root, query, workload=workload)
+    best, saved, root = read_json(art / "best_valid_baseline.json"), art / "best_valid_baseline_snapshot", pipeline_config.repo_root
+    files = best.get("checkpoint_files") or []
+    same = bool(files) and all((saved / rel).is_file() and (root / rel).is_file()
+                               and (saved / rel).read_bytes() == (root / rel).read_bytes() for rel in files)
+    return f"{best.get('attempt_id')}:{best.get('ts')}:{scale}:{PROFILE_SECONDS}" if same else ""
+
+
+def _read_profile_cache(path: Path, key: str, best: str = "") -> str:
     """The profile of this code, scale and sampling when the last run_profile took it ("" when it was another)."""
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
-    return saved["result"] if key and saved.get("key") == key else ""
+    return saved["result"] if (key and saved.get("key") == key) or (best and saved.get("best") == best) else ""
 
 
 def _full_instance(workload: dict[str, Any], quick_instance: dict[str, str]) -> dict[str, str]:

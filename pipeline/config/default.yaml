@@ -8,7 +8,7 @@ optimization:
   # (a gain is at least improvement_threshold_pct of the score). The attempt cap and the stage budget only bound it.
   max_attempts_per_iteration: 16
   consecutive_fail_stop: 4
-  stage_budget_sec: 7200
+  stage_budget_sec: 7200  # a demo-length run: ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN=45 (the plateau rule still applies)
   quick_benchmark_samples: 1
   # OPTIMIZATION_SATURATED below the read-speedup floor needs profile-guided, distinct attempts.
   early_stop:

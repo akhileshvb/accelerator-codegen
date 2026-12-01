@@ -234,7 +234,7 @@ class PerformanceConfig:
     read_floor_cap: float = 25.0  # ... but never more than this: the gate measures a far smaller scale than the analysis prices
     min_workload_speedup: float = 1.0  # every write-mix point must beat the engine's SQL
     hit_drop: float = 0.2  # a write point may serve this much less of its reads from the state than the read-only point
-    regression_share: float = 0.7  # the audited sweep's composite score must reach this share of the best one measured in optimization
+    regression_share: float = 0.85  # reads and cold start of a candidate or the audited sweep must keep this share of the best measured
     structural_attempts: int = 2  # the first attempts of an optimization iteration are structural moves; later ones may tune
 
 
@@ -458,6 +458,8 @@ def load_pipeline_config(config_path: Path | None = None, repo_root: Path | None
         build_dir = _under(root, os.environ["ACCEL_PIPELINE_BUILD_DIR"])
         cfg = replace(cfg, build_dir=build_dir,
                       allowed_commands=_rewrite_build_dir_patterns(cfg.allowed_commands, build_dir.name))
+    if os.environ.get("ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN"):  # a demo-length run: the same plateau rule, a shorter cap
+        cfg = replace(cfg, optimization_stage_budget_sec=60.0 * float(os.environ["ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN"]))
     if os.environ.get("ACCEL_PIPELINE_CODEX_HOME"):
         cfg = replace(cfg, codex_home=_under(root, os.environ["ACCEL_PIPELINE_CODEX_HOME"]))
     return cfg

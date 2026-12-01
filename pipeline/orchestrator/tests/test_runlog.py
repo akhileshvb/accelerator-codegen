@@ -148,15 +148,16 @@ def test_the_run_summary_reports_final_speedups_hit_rates_progress_time_and_cost
     (art / "optimization_state.json").write_text(json.dumps({"history": [
         {"change_kind": "baseline", "iteration": 0, "read_only_query_speedup": 2.0, "composite_score": 0.7},
         {"change_kind": "optimization", "iteration": 1, "read_only_query_speedup": 320.0, "composite_score": 130.0}]}))
-    log_stage_complete(tmp_path, 3, WORKLOAD, stage="implementation", model_id="m", backend="codex_exec", duration_ms=600_000,
-                       usage={"input_tokens": 1_000_000, "cost_usd": 4.0})
+    log_event(tmp_path, 3, WORKLOAD, "stage_start", stage="optimization", model="openai/sol")
+    log_stage_complete(tmp_path, 3, WORKLOAD, stage="optimization", model_id="openai/sol", backend="codex_exec", duration_ms=None,
+                       usage=None)  # a real run's events carry no usage and no duration: the summary reads the start-to-complete wall
     text = run_summary(tmp_path, 3, WORKLOAD)
     assert "- read-only: 310.0x over the engine's SQL (cold start 40.0x)" in text
     assert "- write mixes: worst 95.0x over the SQL, lowest hit rate 93%" in text
     assert "- weakest point: cold start (40.0x)" in text and "30% writes: workload 95.0x, 93% of reads served" in text
     assert "first sweep (baseline): read-only 2.0x, worst write mix 0.0x" in text
     assert "final audit sweep: read-only 310.0x, worst write mix 95.0x" in text and "optimization attempts: 0, kept 0" in text
-    assert "implementation" in text and "4.00" in text and (art / "run_summary.md").read_text() == text
+    assert (art / "run_summary.md").read_text() == text
 
 
 def test_the_run_summary_of_a_run_without_a_sweep_says_so(tmp_path):
@@ -165,3 +166,15 @@ def test_the_run_summary_of_a_run_without_a_sweep_says_so(tmp_path):
     query_artifacts_dir(tmp_path, 3, workload=WORKLOAD)
     text = run_summary(tmp_path, 3, WORKLOAD)
     assert "no bench sweep was recorded" in text and "(no stage events)" in text
+
+
+def test_the_summary_wall_comes_from_stage_start_to_complete(tmp_path):
+    from accel_pipeline.config import query_artifacts_dir
+
+    query_artifacts_dir(tmp_path, 3, workload=WORKLOAD)
+    path = events_path(tmp_path, 3, WORKLOAD)
+    rows = [{"event": "stage_start", "stage": "optimization", "model": "openai/sol", "ts": "2026-12-01T01:00:00+00:00"},
+            {"event": "stage_complete", "stage": "optimization", "model": "openai/sol", "ts": "2026-12-01T03:14:00+00:00"}]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    text = run_summary(tmp_path, 3, WORKLOAD)
+    assert "- optimization (sol): 134.0 min" in text and "- cost $0.00" in text
