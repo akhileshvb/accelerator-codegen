@@ -60,6 +60,7 @@ from accel_pipeline.optimization.bench import (
     run_multi_sample_benchmark,
     score_metrics,
 )
+from accel_pipeline import performance
 from accel_pipeline.performance import attempt_focus
 from accel_pipeline.pack import format_seed_pointer, lease_note, noise_warning
 from accel_pipeline.prompts import (
@@ -1366,6 +1367,10 @@ class _Iteration:
         if existing_score > 0 and cand.median_score + 1e-9 < existing_score:  # a noisy local baseline never ratchets best_valid down
             return self.reject(attempt, hypothesis, "below_best_valid_baseline", "below_best_valid_baseline", tell="reject_regress",
                                detail=f"candidate_score={cand.median_score:.4f} below best_valid={existing_score:.4f}",
+                               improvement_pct=pct, metrics=metrics)
+        if slow := performance.axis_regressions(metrics.get("by_write_frequency_pct") or {}, (existing.get("metrics") or {}).get("by_write_frequency_pct") or {}, cfg.performance):
+            return self.reject(attempt, hypothesis, "regress_read_axis", "regress_read_axis", tell="reject_regress",
+                               detail="a gain elsewhere does not pay for losing the state build or the reads: " + "; ".join(slow),
                                improvement_pct=pct, metrics=metrics)
         attempt_id = f"iter{self.iteration}_a{attempt}"
         advance_best_valid_baseline(cfg, workload, self.query, attempt_id=attempt_id, score=cand.median_score, metrics=metrics)

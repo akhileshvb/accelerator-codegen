@@ -110,7 +110,10 @@ def test_a_late_regression_is_judged_on_the_read_only_point_the_only_one_compara
     noisy_writes = sweep(point(0, read=245.0), point(1, workload=74.0))  # one write in a hundred reads: noise, not judged
     assert regression_defect(noisy_writes, best, CFG) == ""
     text = regression_defect(sweep(point(0, read=120.0)), best, CFG)
-    assert "reads 120.0x faster" in text and "263.0x" in text and "best_kernel_snapshot" in text
+    assert "reads 120.0x against 263.0x" in text and "best_kernel_snapshot" in text
+    cold = regression_defect(sweep(point(0, read=263.0, cold=5.0)), sweep(point(0, read=263.0, cold=24.0)), CFG)
+    assert "cold start 5.0x against 24.0x" in cold and "reads" not in cold
+    assert regression_defect(sweep(point(0, read=250.0, cold=22.0)), sweep(point(0, read=263.0, cold=24.0)), CFG) == ""
     assert regression_defect(sweep(point(0, read=120.0)), {}, CFG) == ""  # no best sweep on record
 
 

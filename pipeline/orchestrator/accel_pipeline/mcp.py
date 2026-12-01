@@ -991,7 +991,8 @@ def make_quick_tools(ctx: ToolContext):
         if refusal := admission_refusal_payload(ctx, "quick_check"):
             return refusal
         result = run_quick_check(ctx.pipeline_config, ctx.workload or {}, ctx.query, targets=targets,
-                                 differential=differential, sanitizer=sanitizer, threads=threads)
+                                 differential=differential, sanitizer=sanitizer, threads=threads,
+                                 measure=not ctx.stage.startswith("optimization"))
         return render_quick_result(result)
 
     return quick_check

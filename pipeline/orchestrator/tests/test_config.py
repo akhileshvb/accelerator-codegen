@@ -382,3 +382,9 @@ def test_a_workload_without_a_benchmark_or_a_pack_is_a_pipeline_error(tmp_path):
         benchmark_of({"workload_kind": "aux_state"})
     with pytest.raises(WorkloadError, match="no workload definition"):
         load_workload_spec(tmp_path, "nope")
+
+
+def test_a_demo_length_run_caps_the_optimization_budget_by_environment(monkeypatch):
+    assert load_pipeline_config(repo_root=REPO_ROOT).optimization_stage_budget_sec == 7200
+    monkeypatch.setenv("ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN", "45")
+    assert load_pipeline_config(repo_root=REPO_ROOT).optimization_stage_budget_sec == 2700

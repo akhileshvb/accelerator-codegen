@@ -1098,6 +1098,24 @@ def test_a_profile_of_unchanged_code_is_not_sampled_again(config, monkeypatch):
     assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6, scale="full"))["status"] == "fail"  # another scale: sampled
 
 
+def test_the_accepted_version_is_profiled_once_whatever_reverted_attempts_leave_in_the_tree(config, monkeypatch):
+    art = query_artifacts_dir(config.repo_root, 6, workload=WORKLOAD)
+    module = config.repo_root / "accelerators/tpch/q6/module.cpp"
+    saved = art / "best_valid_baseline_snapshot" / "accelerators/tpch/q6/module.cpp"
+    saved.parent.mkdir(parents=True)
+    saved.write_text(module.read_text())
+    (art / "best_valid_baseline.json").write_text(json.dumps(
+        {"attempt_id": "iter1_a1", "ts": "t", "checkpoint_files": ["accelerators/tpch/q6/module.cpp"]}))
+    first = profile(config, monkeypatch, {"read": OK, "write": OK, "build": OK})
+    (config.repo_root / "accelerators/tpch/q6/scratch.cpp").write_text("// a reverted attempt's leftover\n")  # the code stamp moves
+    monkeypatch.setattr(gates, "run_quick_check", lambda *a, **k: pytest.fail("the accepted version needs no check to be reused"))
+    FakeProfiles.result = {"read": {"status": "error", "reason": "would fail if it ran"}}
+    assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6)) == first
+    module.write_text("// a candidate\n")  # the tree is no longer the accepted version
+    monkeypatch.undo()
+    assert gates._best_valid_version(config, WORKLOAD, 6, "subset") == ""
+
+
 def test_a_full_profile_runs_on_the_full_dataset_in_an_instance_of_its_own(config, monkeypatch):
     loaded = []
     monkeypatch.setattr(gates, "ensure_dataset_loaded", lambda workload, *a, **k: loaded.append(k["instance_env"]) or None)
@@ -1449,3 +1467,12 @@ def test_the_implementation_exit_sweeps_with_fewer_repeats_and_is_not_an_accepta
         gates.run_gate(config, "aux_exit", 6, WORKLOAD, change_kind=kind)
         assert ("ACCEL_BENCH_REPEATS" in seen) == (kind == "implementation")
     assert recorded == [gates.ITERATION_TIER, "audit"]  # the light pass cannot stand for the audit's
+
+
+def test_a_check_with_measure_off_skips_the_bench_and_its_own_stamp(config, monkeypatch):
+    gate = ReportGate(monkeypatch, stage_reports(config, build_n=0.2, build_1=1.0))
+    monkeypatch.setattr(gates, "ensure_cut_datasets", lambda *a: cuts())
+    FakeBench.instances = []
+    result = run_quick_check(config, WORKLOAD, 6, measure=False)
+    assert result.status == "pass" and "read" not in result.report and "write_mix" not in result.report and FakeBench.instances == []
+    assert "read" in run_quick_check(config, WORKLOAD, 6).report  # measured: a different stamp, so not "unchanged since the last pass"

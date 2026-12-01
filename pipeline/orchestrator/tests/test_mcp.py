@@ -221,15 +221,22 @@ WORKLOAD = {"workload_kind": "aux_state", "benchmark_name": "tpch"}
 def test_quick_check_passes_its_arguments_on_and_renders_the_result(monkeypatch):
     seen = {}
 
-    def fake(config, workload, query, *, targets, differential, sanitizer, threads):
-        seen.update(query=query, targets=targets, differential=differential, sanitizer=sanitizer, threads=threads)
+    def fake(config, workload, query, *, targets, differential, sanitizer, threads, measure):
+        seen.update(query=query, targets=targets, differential=differential, sanitizer=sanitizer, threads=threads, measure=measure)
         return QuickResult("pass", {"host_build": 0.5}, summary="quick_check passed")
 
     monkeypatch.setattr(mcp, "run_quick_check", fake)
     quick_check = mcp.make_quick_tools(ToolContext(CONFIG, 6, WORKLOAD))
     out = json.loads(quick_check(["my_test"], False, "thread", 6))
-    assert seen == {"query": 6, "targets": ["my_test"], "differential": False, "sanitizer": "thread", "threads": 6}
+    assert seen == {"query": 6, "targets": ["my_test"], "differential": False, "sanitizer": "thread", "threads": 6, "measure": True}
     assert out == {"status": "pass", "summary": "quick_check passed", "phase_seconds": {"host_build": 0.5}}
+
+
+def test_the_optimization_stage_checks_correctness_without_the_bench_measurements(monkeypatch):
+    seen = []
+    monkeypatch.setattr(mcp, "run_quick_check", lambda *a, **k: seen.append(k["measure"]) or QuickResult("pass"))
+    mcp.make_quick_tools(ToolContext(CONFIG, 6, WORKLOAD, stage="optimization_worker"))()
+    assert seen == [False]
 
 
 def test_a_failed_quick_check_shows_the_failure_and_how_to_reproduce(monkeypatch):

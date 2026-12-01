@@ -156,15 +156,27 @@ def load_summary(art: Path) -> dict[str, Any]:
         return {}
 
 
+def _read_axes(points: Points, best: bool) -> dict[str, float]:
+    """The read-only point's axes that are comparable across sweeps (the write shares are drawn anew each time)."""
+    pick = max if best else min
+    return {name: pick((float(p.get(key) or 0.0) for p in read_only_points(points)), default=0.0)
+            for name, key in (("reads", "query_only_speedup"), ("cold start", "cold_start_workload_speedup"))}
+
+
+def axis_regressions(points: Points, best: Points, cfg: PerformanceConfig) -> list[str]:
+    """The read-only axes (reads, cold start) on which `points` fall below `regression_share` of `best`'s."""
+    now, before = _read_axes(points, False), _read_axes(best, True)
+    return [f"{axis} {now[axis]:.1f}x against {before[axis]:.1f}x" for axis in now
+            if before[axis] > 0 and now[axis] < cfg.regression_share * before[axis]]
+
+
 def regression_defect(points: Points, best: Points, cfg: PerformanceConfig) -> str:
-    """The audited version reading well below the best version measured during optimization ("" when it does not). Only the
-    read-only point is comparable across sweeps: the write shares are drawn anew, and a workload at a low share is noise
-    (one write in a hundred reads); a write path that regressed shows as a hit rate that falls or a mix below the SQL."""
-    now = min((float(p.get("query_only_speedup") or 0.0) for p in read_only_points(points)), default=0.0)
-    before = max((float(p.get("query_only_speedup") or 0.0) for p in read_only_points(best)), default=0.0)
-    if before > 0 and now < cfg.regression_share * before:
-        return (f"late regression: the audited version reads {now:.1f}x faster than the engine's SQL, against {before:.1f}x for the best "
-                "version of the optimization stage (saved in best_kernel_snapshot): find what regressed it, or restore that version")
+    """The audited version measuring well below the best version of the optimization stage on the read-only point ("" when
+    it does not). Only that point is comparable across sweeps: the write shares are drawn anew, and a workload at a low share
+    is noise; a write path that regressed shows as a hit rate that falls or a mix below the SQL."""
+    if slow := axis_regressions(points, best, cfg):
+        return ("late regression: the audited version measures below the best version of the optimization stage ("
+                + "; ".join(slow) + "; saved in best_kernel_snapshot): find what regressed it, or restore that version")
     return ""
 
 _AXIS_PATH = {
