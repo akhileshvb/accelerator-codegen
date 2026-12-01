@@ -51,7 +51,7 @@ from typing import Any
 from accel_pipeline.agent import StageRunRequest, create_agent_backend
 from accel_pipeline.config import make_model_id, read_json
 from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage, usage_table
-from accel_pipeline.verus import STAGES, actions
+from accel_pipeline.verus import STAGES, actions, watch
 from accel_pipeline.verus.checks import CHECKS, EXECUTING_CHECKS
 from accel_pipeline.verus.context import (
     Draw,
@@ -89,6 +89,7 @@ class VerusState:
     tests_session: str = ""  # the tests agent's codex session (the design-targeted delta resumes it)
     kernel_session: str = ""  # the kernel agent's codex session (gate failures go back to it)
     kernel_restarts: int = 0  # fresh, simpler kernels after a design proved too hard to prove
+    proof: dict[str, int] = field(default_factory=dict)  # fix_rounds, advisor_consults, stall_escalations
     done: list[str] = field(default_factory=list)  # stages already run inside an earlier parallel group
     opt: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
@@ -118,6 +119,7 @@ class AgentResult:
     error: str = ""
     session_id: str = ""  # the codex session (resume it to continue with its context)
     timed_out: bool = False
+    stalled: str = ""  # the proof watchdog ended the step: the obligations that would not move
 
 
 _calls: dict[str, int] = {}  # per stage: the n-th call names its prompt file
@@ -137,13 +139,20 @@ class Run:
     tests_settled: threading.Event = field(default_factory=threading.Event)  # the tests stage finished or failed
     tests_delta_settled: threading.Event = field(default_factory=threading.Event)  # the design-targeted tests were added, or not
 
+    def count(self, key: str) -> None:
+        with _STATE_LOCK:
+            self.state.proof[key] = self.state.proof.get(key, 0) + 1
+            self.state.save(self.ctx)
+
     def agent(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None = None,
-              timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False):
+              timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False,
+              watch_proofs: bool = False):
         """`tolerate_timeout`: a step that runs out of time returns (its work is then judged by
-        the gates, and its session can be continued) instead of stopping the pipeline."""
+        the gates, and its session can be continued) instead of stopping the pipeline.
+        `watch_proofs`: the proof watchdog (verus/watch.py) may end the step; it returns like a timeout."""
         retries = int(self.ctx.setting("agent_retries", 2))
         for attempt in range(retries + 1):
-            res = self._turn(stage, prompt, task, extra, timeout_sec, resume)
+            res = self._turn(stage, prompt, task, extra, timeout_sec, resume, watch_proofs)
             if res.ok or res.timed_out or attempt == retries or not _TRANSIENT.search(res.error or ""):
                 break
             # a provider hiccup (rate limit, overload, dropped stream): wait, then the same
@@ -152,6 +161,10 @@ class Run:
             self.note(f"{stage}: transient agent failure, retry {attempt + 1}/{retries}: {res.error[:200]}")
             # out of provider credits (402) waits longer: room for a top-up or in-flight requests to settle
             time.sleep((900 if "402" in (res.error or "") else 120) * (attempt + 1))
+        if res.stalled:
+            self.count("stall_escalations")
+            self.note(f"{stage}: the failing-obligation count stopped dropping; step ended")
+            return res
         if not res.ok and res.timed_out and tolerate_timeout:
             self.note(f"{stage}: the step ran out of time; judging what it left")
             return res
@@ -160,7 +173,7 @@ class Run:
         return res
 
     def _turn(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None, timeout_sec: int | None,
-              resume: str) -> AgentResult:
+              resume: str, watch_proofs: bool = False) -> AgentResult:
         """One codex exec step (stage name ``verus_*``) in the workspace; `resume`: continue that session with
         `task` as the next message (the prompt file is not re-sent: pass prompt="")."""
         ctx = self.ctx
@@ -199,17 +212,24 @@ class Run:
             command_prefix=actions.sandbox_prefix(ctx) if sandboxed else [])
         if sandboxed:
             backend.task_dir = Path(ctx.run_dir) / "tmp"
+        if watch_proofs:
+            backend.stall_watch = watch.ProofStallClock(ctx)
         t0, started = time.monotonic(), time.time()
-        result = backend.run_stage(StageRunRequest(
-            stage=stage, instructions=text, user_message=task, agent_name=f"accel_{stage}", model_id=model_id,
-            agent_model=model_id, max_turns=10_000, metadata={"resume_session_id": resume} if resume else {}))
+        try:
+            result = backend.run_stage(StageRunRequest(
+                stage=stage, instructions=text, user_message=task, agent_name=f"accel_{stage}", model_id=model_id,
+                agent_model=model_id, max_turns=10_000, metadata={"resume_session_id": resume} if resume else {}))
+        finally:
+            if watch_proofs:
+                watch.end_turn(ctx)
         use = step_usage(codex_home, result, model_id, started, ctx.setting("pricing", {}))
         log_stage_complete(ctx.root, ctx.query, workload, stage=stage, model_id=model_id, backend=result.backend,
                            duration_ms=result.metadata.get("duration_ms"), usage=use)
         (pdir / f"{stage}_{n}.out.txt").write_text(result.final_text or result.error or "", encoding="utf-8")
+        stalled = str(result.metadata.get("stop_detail") or "") if result.metadata.get("stop_reason") == "no_progress" else ""
         return AgentResult(result.status == "finished", result.final_text or "", round(time.monotonic() - t0, 1),
                            result.error or "", str(result.metadata.get("session_id") or ""),
-                           bool(result.metadata.get("timed_out")))
+                           bool(result.metadata.get("timed_out")), stalled)
 
     def note(self, msg: str) -> None:
         with _STATE_LOCK:
@@ -806,15 +826,16 @@ kernel in crate/src. The current failure:
 Check it with the tools ({check}), and end with the same kind of summary as before."""
 
 
-def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool) -> str:
-    """A second opinion when fixes stall: a fresh, cheaper reviewer (verus_kernel_advisor)
-    diagnoses the failure and suggests an approach; it may not change the workspace (any
-    change is undone)."""
+def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool, stuck: str = "") -> str:
+    """A second opinion when fixes stall: a fresh reviewer (verus_kernel_advisor) diagnoses the failure and
+    suggests an approach; it may not change the workspace (any change is undone).  `stuck`: what the
+    proof watchdog saw (the obligations that would not move, and for how long)."""
     ctx = r.ctx
     snap = snapshot_kernel(ctx, "before_advice")
     try:
         res = r.agent("verus_kernel_advisor", "04d_kernel_advice.md", "Diagnose the failure; write analysis/kernel_advice.md.",
-                      {"failure": _brief(gates, 12000), "phase": "proofs" if proofs else "code (tests)"},
+                      {"failure": _brief(gates, 12000) + (f"\n\n{stuck}" if stuck else ""),
+                       "phase": "proofs" if proofs else "code (tests)"},
                       tolerate_timeout=True)
     finally:
         if kernel_differs(ctx, "before_advice"):
@@ -827,50 +848,56 @@ def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool) -> str:
 
 
 def _fix_loop(r: Run, gates: dict[str, Any], rounds: int, *, snapshots_too: bool, why: str,
-              session: tuple[str, str] = ("", ""), proofs: bool = True) -> dict[str, Any]:
+              session: tuple[str, str] = ("", ""), proofs: bool = True, watched: bool = False,
+              stuck: str = "") -> dict[str, Any]:
     """Up to `rounds` fixes.  `session` = (stage, codex session id): the agent that wrote the
     code gets the failure as its next message (its context kept); without one, a fresh
     kernel-fix agent.
 
-    A second opinion: after `stages.escalate_after_stalled_rounds` rounds in a row without
-    progress (fewer errors, or more verified at the same count), a reviewer
-    (verus_kernel_advisor, a different, cheaper model) diagnoses the failure in a fresh
-    session; its advice goes to the same agent, with `stages.escalation_extra_rounds` more
-    rounds."""
+    A second opinion (verus_kernel_advisor, a fresh session) diagnoses the failure and its advice goes
+    to the same agent, with `stages.escalation_extra_rounds` more rounds.  It comes after
+    `stages.escalate_after_stalled_rounds` rounds in a row without progress (fewer errors, or more
+    verified at the same count), and at once when the proof watchdog ended a turn (`watched`: the turns
+    are watched; `stuck`: what ended the one before this loop), at most `stages.max_advisor_consults` times."""
     stage, sid = session
     stall_limit = int(r.ctx.setting("stages.escalate_after_stalled_rounds", 2))
     extra = int(r.ctx.setting("stages.escalation_extra_rounds", 2))
+    max_consults = int(r.ctx.setting("stages.max_advisor_consults", 3))
     check = "verus_verify, verus_test" if proofs else "verus_test with proofs=false"
-    best, stalled, advised, extended = _progress(gates), 0, False, False
+    best, stalled, consults, extended = _progress(gates), 0, 0, False
     advice = ""
     k = 0
     while True:
         if gates["ok"]:
             break
-        if k >= rounds:
-            # out of rounds: a stall that has not had its second opinion yet gets one (below);
-            # a kernel still improving in its last round gets one more block of rounds, once
-            if not (not advised and stalled >= stall_limit):
-                if extended or stalled > 0:
-                    break
-                extended, rounds = True, rounds + extra
-                r.note(f"{why}: still improving after {k} rounds; {extra} more")
-        if not advised and stalled >= stall_limit:
-            advised, rounds = True, rounds + extra
-            r.note(f"{why}: no progress in {stalled} rounds; asking the advisor for a second opinion (+{extra} rounds)")
-            advice = _advice(r, gates, why, proofs)
+        due = (bool(stuck) and consults < max_consults) or (not consults and stalled >= stall_limit)
+        if k >= rounds and not due:
+            # out of rounds: a kernel still improving in its last round gets one more block of rounds, once
+            if extended or stalled > 0:
+                break
+            extended, rounds = True, rounds + extra
+            r.note(f"{why}: still improving after {k} rounds; {extra} more")
+        if due:
+            consults, rounds = consults + 1, rounds + extra
+            r.count("advisor_consults")
+            r.note(f"{why}: " + ("the proof watchdog ended the last step" if stuck else f"no progress in {stalled} rounds")
+                   + f"; asking the advisor for a second opinion (+{extra} rounds)")
+            advice = _advice(r, gates, why, proofs, stuck)
+            stuck = ""
         k += 1
+        r.count("fix_rounds")
         r.note(f"{why}: fix round {k}/{rounds} ({gates.get('stage')})" + (" [same session]" if sid else ""))
         failure = _brief(gates, 12000)
         if sid:
             msg = (ADVICE_MESSAGE.format(advice=advice, failure=failure, check=check) if advice
                    else FIX_MESSAGE.format(stage=gates.get("stage"), failure=failure, check=check))
-            res = r.agent(stage, "", msg, resume=sid, tolerate_timeout=True)
+            res = r.agent(stage, "", msg, resume=sid, tolerate_timeout=True, watch_proofs=watched)
             sid = res.session_id or sid
         else:
-            r.agent("verus_kernel_fix", "04b_kernel_fix.md", "Make the kernel pass the gates.",
-                    {"failure": failure + (f"\n\nA reviewer's diagnosis:\n{advice}" if advice else "")})
-        advice = ""  # once: later rounds get the plain failure
+            res = r.agent("verus_kernel_fix", "04b_kernel_fix.md", "Make the kernel pass the gates.",
+                          {"failure": failure + (f"\n\nA reviewer's diagnosis:\n{advice}" if advice else "")},
+                          tolerate_timeout=watched, watch_proofs=watched)
+        advice, stuck = "", res.stalled
         gates = r.gate("kernel_gates", _kernel_gates(r, snapshots_too=snapshots_too, proofs=proofs))
         now = _progress(gates)
         stalled, best = (0, now) if now > best else (stalled + 1, best)
@@ -923,6 +950,7 @@ def _restart_kernel_simpler(r: Run, gates: dict[str, Any]) -> None:
         if p.is_file() and not p.name.startswith("gen_"):
             shutil.move(str(p), str(archive / p.name))
     shutil.copy2(ctx.ws / "frozen" / "kernel_stub.rs", src / "kernel.rs")
+    watch.reset(ctx)
     (src / "lib.rs").write_text(
         "// Verus kernel crate (pipeline).  gen_* are generated and frozen; the\n"
         "// kernel (kernel.rs and any modules it adds) is written by the agents.\n"
@@ -971,14 +999,16 @@ def kernel(r: Run) -> None:
     proof_task = note + render(r.ctx, "04c_kernel_proofs.md")
     if sid:
         # the proofs continue the code's session, on the proofs' model (verus_kernel_proofs)
-        res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True)
+        res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True, watch_proofs=True)
     else:
-        res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True)
+        res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True,
+                      watch_proofs=True)
     session = ("verus_kernel_proofs", res.session_id or sid)
     r.state.kernel_session = session[1]
     r.save()
     gates = r.gate("kernel_gates", _kernel_gates(r))
-    gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session)
+    gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session, watched=True,
+                      stuck=res.stalled)
     # a kernel that is nearly proved is not thrown away: it stops for review (resume continues its session)
     # -- and neither is one that verifies and fails a later gate (tests, snapshots, cost)
     near = (gates.get("stage") == "verify" and 0 <= int(gates.get("errors", -1)) <= int(

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from accel_pipeline.data import split_tuple
-from accel_pipeline.verus import actions, checks, context
+from accel_pipeline.verus import actions, checks, context, watch
 from accel_pipeline.verus.actions import TOOLS
 from accel_pipeline.verus.context import VerusContext
 from accel_pipeline.verus.stages import Attempt, StopConfig, StopState, json_block, render, should_stop, uncovered
@@ -350,20 +350,141 @@ def test_stalled_fix_rounds_get_a_second_opinion(monkeypatch: pytest.MonkeyPatch
 
         def gate(self, name, data): return data
 
-        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False):
+        def count(self, key): pass
+
+        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False,
+                  watch_proofs=False):
             calls.append((stage, resume, "ADVICE-TEXT" in task))
-            return SimpleNamespace(session_id=resume, final_text="")
+            return SimpleNamespace(session_id=resume, final_text="", stalled="")
 
     stuck = {"ok": False, "stage": "verify", "errors": 3, "verified": 100}
     outcomes = iter([{**stuck, "verified": 104}, stuck, stuck, {**stuck, "errors": 1}, {"ok": True}])
     monkeypatch.setattr(stages, "_kernel_gates", lambda r, **kw: next(outcomes))
-    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs: advised.append(g) or "ADVICE-TEXT")
+    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs, stuck="": advised.append(g) or "ADVICE-TEXT")
     g = stages._fix_loop(FakeRun(), stuck, 4, snapshots_too=False, why="proofs", session=("verus_kernel", "S1"))
     assert g["ok"]
     assert len(advised) == 1
     # round 1 progressed; rounds 2-3 stalled; round 4 carries the advice (same stage and session); round 5 plain
     assert calls == [("verus_kernel", "S1", False)] * 3 + [("verus_kernel", "S1", True), ("verus_kernel", "S1", False)]
     assert "verus_verify" in actions.enabled_tools("verus_kernel_advisor")
+
+
+def test_a_turn_ended_by_the_proof_watchdog_goes_to_the_advisor_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from accel_pipeline.verus import stages
+
+    advised, calls = [], []
+
+    class FakeRun:
+        ctx = SimpleNamespace(setting=lambda key, default=None: default)
+
+        def note(self, msg): pass
+
+        def count(self, key): pass
+
+        def gate(self, name, data): return data
+
+        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False,
+                  watch_proofs=False):
+            calls.append((watch_proofs, "ADVICE-TEXT" in task))
+            return SimpleNamespace(session_id=resume, final_text="", stalled="")
+
+    failing = {"ok": False, "stage": "verify", "errors": 4, "verified": 100}
+    monkeypatch.setattr(stages, "_kernel_gates", lambda r, **kw: {"ok": True})
+    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs, stuck="": advised.append(stuck) or "ADVICE-TEXT")
+    stages._fix_loop(FakeRun(), failing, 4, snapshots_too=False, why="proofs", session=("verus_kernel_proofs", "S"),
+                     watched=True, stuck="read.rs: postcondition not satisfied, 25 min")
+    assert advised == ["read.rs: postcondition not satisfied, 25 min"]
+    assert calls == [(True, True)]  # the first fix round already carries the advice, and its turn is watched
+
+
+# ───────────────────────────── proof watchdog ─────────────────────────────
+
+
+def _watch_ctx(tmp: Path) -> VerusContext:
+    ctx = _ctx(tmp)
+    ctx.settings = {"stages": {"proof_stall_nudge_sec": 600, "proof_stall_escalate_sec": 1200}}
+    return ctx
+
+
+def _log(ctx: VerusContext, *records: dict) -> None:
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    (ctx.art / watch.PROGRESS_FILE).write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def _verify_rec(ts: float, errors: int, *failing: str) -> dict:
+    return {"kind": "verify", "ts": ts, "errors": errors, "verified": 100, "failing": list(failing)}
+
+
+def test_the_watchdog_measures_minutes_since_the_error_count_last_hit_a_minimum(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    t = 10_000.0
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 4}, _verify_rec(t + 60, 4, "read.rs: postcondition"),
+         _verify_rec(t + 300, 5, "read.rs: postcondition", "kernel.rs: overflow"), _verify_rec(t + 700, 4, "read.rs: postcondition"))
+    s = watch.stall(watch._records(ctx), t + 900)
+    assert (s.best, s.latest, round(s.minutes)) == (4, 4, 15) and s.stuck == ("read.rs: postcondition",)
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 4}, _verify_rec(t + 60, 4, "a: x"), _verify_rec(t + 500, 3, "a: x"))
+    assert round(watch.stall(watch._records(ctx), t + 560).minutes) == 1  # a drop restarts the clock
+
+
+def test_the_watchdog_waits_for_a_first_measurement_and_ends_with_the_turn_or_a_proof(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    t = 10_000.0
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None})
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # nothing verified yet: nothing to measure
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None}, _verify_rec(t + 30, 6, "a: x"))
+    assert round(watch.stall(watch._records(ctx), t + 930).minutes) == 15
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None}, _verify_rec(t + 30, 6, "a: x"), _verify_rec(t + 90, 0))
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # verified
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 3}, _verify_rec(t + 30, 3, "a: x"), {"kind": "end", "ts": t + 40})
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # an optimization attempt's verify is not a proof turn
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 3}, {"kind": "reset", "ts": t + 10}, _verify_rec(t + 30, 9, "a: x"))
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # after a reset the turn marker is gone: next turn restarts
+
+
+def test_a_new_turn_starts_from_the_last_verification_and_a_reset_forgets_it(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    watch.record_verify(ctx, {"errors": 4, "verified": 90, "seconds": 5.0, "error_list": ["- read.rs:12:3: error: postcondition not satisfied"]})
+    watch.begin_turn(ctx)
+    assert watch._records(ctx)[-1]["baseline"] == 4
+    assert watch._records(ctx)[-2]["failing"] == ["read.rs: postcondition not satisfied"]
+    watch.end_turn(ctx)
+    watch.reset(ctx)
+    watch.begin_turn(ctx)
+    assert watch._records(ctx)[-1]["baseline"] is None
+
+
+def test_the_clock_escalates_past_the_limit_and_the_verify_tool_nudges_before(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    now = time.time()
+    _log(ctx, {"kind": "turn", "ts": now - 700, "baseline": 4}, _verify_rec(now - 690, 4, "read.rs: postcondition"))
+    assert "read.rs: postcondition" in watch.notice(ctx) and "reviewer" in watch.notice(ctx)
+    clock = watch.ProofStallClock.__new__(watch.ProofStallClock)
+    clock.ctx, clock.nudge_sec, clock.escalate_sec, clock._last = ctx, 600, 1200, None
+    assert clock.poll() == ""
+    _log(ctx, {"kind": "turn", "ts": now - 1300, "baseline": 4}, _verify_rec(now - 1290, 4, "read.rs: postcondition"))
+    assert clock.poll() == "redirect" and "read.rs: postcondition" in clock.redirect_report()
+    _log(ctx, {"kind": "turn", "ts": now - 100, "baseline": 4}, _verify_rec(now - 90, 4, "x: y"))
+    assert watch.notice(ctx) == ""
+
+
+def test_a_focused_verify_names_its_module_and_never_counts_as_the_crate_verifying(tmp_path, monkeypatch) -> None:
+    ctx = _watch_ctx(tmp_path)
+    src = Path(ctx.workspace) / "crate" / "src"
+    (src / "lib.rs").write_text("pub mod gen_spec;\npub mod kernel;\n")
+    (src / "kernel.rs").write_text('#[path = "read.rs"]\nmod read;\n')
+    for f in ("gen_spec.rs", "read.rs"):
+        (src / f).write_text("")
+    assert actions.crate_modules(Path(ctx.workspace) / "crate") == {"gen_spec.rs": "gen_spec", "kernel.rs": "kernel", "read.rs": "kernel::read"}
+    seen = []
+    monkeypatch.setattr(actions, "sync_crate", lambda c: None)
+    monkeypatch.setattr(VerusContext, "crate_dir", property(lambda self: Path(self.workspace) / "crate"))
+    monkeypatch.setattr(actions, "_verify", lambda c, **kw: seen.append(kw) or {"ok": True, "verified": 3, "errors": 0})
+    res = actions.verify_part(ctx, "read.rs", "execute")
+    assert seen == [{"extra_args": "--verify-only-module kernel::read --verify-function execute"}] and "partial" in res
+    assert not actions.verify_part(ctx, "nowhere.rs")["ok"] and not actions.verify_part(ctx, "read.rs", "a b")["ok"]
+    assert not (ctx.art / watch.PROGRESS_FILE).exists()  # a partial run is not progress
 
 
 # ───────────────────────────── random parameters ─────────────────────────────

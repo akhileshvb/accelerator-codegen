@@ -617,6 +617,8 @@ class CodexExecBackend:
 
     def _progress_clock(self, since: float) -> ProgressClock | None:
         """The turn's progress clock, when the stage is watched (a stage with no art dir or a Verus step is not)."""
+        if (watch := getattr(self, "stall_watch", None)) is not None:  # a Verus proof turn's own clock
+            return watch
         nudge, redirect = self._pipeline_config.session.no_progress.for_stage(self._stage)
         milestone = (self._pipeline_config.session.no_progress.milestone_for(self._stage)
                      if getattr(self._pipeline_config, "workload_kind", "") == "aux_state" else None)

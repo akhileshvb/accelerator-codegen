@@ -36,6 +36,7 @@ from accel_pipeline.data import cmake_args, host_info, read_data_sql, run_host_v
 from accel_pipeline.gates import build_jobs, tail_marked
 from accel_pipeline.layout import PROOFLIB
 from accel_pipeline.prims import file_lock
+from accel_pipeline.verus import watch
 from accel_pipeline.verus.context import (
     Draw,
     VerusContext,
@@ -314,11 +315,60 @@ def mark_verified(ctx: VerusContext, crate_dir: Path) -> None:
         path.write_text(json.dumps(data, indent=1))
 
 
+_MOD_DECL = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
+
+
+def crate_modules(crate_dir: Path) -> dict[str, str]:
+    """{source file name: Verus module path} of the crate, from the `mod x;` declarations under lib.rs."""
+    src = Path(crate_dir) / "src"
+    found: dict[str, str] = {}
+
+    def walk(file: Path, prefix: str) -> None:
+        try:
+            text = file.read_text(encoding="utf-8")
+        except OSError:
+            return
+        for path_attr, name in _MOD_DECL.findall(text):
+            child = file.parent / (path_attr or f"{name}.rs")
+            if not child.is_file() and not path_attr:
+                child = file.parent / name / "mod.rs"
+            module = f"{prefix}::{name}" if prefix else name
+            found.setdefault(child.name, module)
+            walk(child, module)
+
+    walk(src / "lib.rs", "")
+    return found
+
+
+def verify_part(ctx: VerusContext, file: str, function: str = "") -> dict[str, Any]:
+    """Verus on one source file's module (and one function of it): the agent's quick loop.  The gates always
+    verify the whole crate; nothing here counts as the crate verified."""
+    sync_crate(ctx)
+    modules = crate_modules(ctx.crate_dir)
+    module = modules.get(Path(file).name)
+    if module is None:
+        return {"ok": False, "error": f"{file!r} is not a module of the crate; modules by file: {modules}"}
+    if function and not re.fullmatch(r"[\w*]+", function):
+        return {"ok": False, "error": "function: a name, or a name with * at either end"}
+    args = f"--verify-only-module {module}" + (f" --verify-function {function}" if function else "")
+    return {**_verify(ctx, extra_args=args),
+            "partial": f"{module}{'::' + function if function else ''} only; the gates verify the whole crate"}
+
+
 def verify(ctx: VerusContext, *, compile_lib: bool = False, proofs: bool = True) -> dict[str, Any]:
-    """Sync the workspace crate and verify it (and compile it to the kernel library).
+    """Sync the workspace crate and verify it (and compile it to the kernel library); every full proof run is
+    recorded for the stall watchdog.
 
     proofs=False (code first): compile without checking the proofs.
     """
+    res = _verify(ctx, compile_lib=compile_lib, proofs=proofs)
+    if proofs:
+        watch.record_verify(ctx, res)
+    return res
+
+
+def _verify(ctx: VerusContext, *, compile_lib: bool = False, proofs: bool = True, extra_args: str = "") -> dict[str, Any]:
+    """`extra_args`: Verus flags that narrow the run (a partial one never marks the crate verified)."""
     sync_crate(ctx)
     script = ctx.root / "scripts" / "build_verus_crate.sh"
     # compile_lib: the kit as a library for its benchmark's world (the one Verus
@@ -329,7 +379,8 @@ def verify(ctx: VerusContext, *, compile_lib: bool = False, proofs: bool = True)
         mode = ["--verify-only"] if proofs else ["--no-verify"]
     cmd = ["bash", str(script), str(ctx.crate_dir), ctx.crate] + mode
     t0 = time.monotonic()
-    proc = _run(cmd, env=_verus_env(ctx), timeout=float(ctx.setting("verify_timeout_sec", 3600)))
+    proc = _run(cmd, env={**_verus_env(ctx), "VERUS_VERIFY_ARGS": extra_args},
+                timeout=float(ctx.setting("verify_timeout_sec", 3600)))
     seconds = round(time.monotonic() - t0, 1)
     out = (proc.stdout or "") + "\n" + (proc.stderr or "")
     m = _RESULTS.findall(out)
@@ -338,7 +389,7 @@ def verify(ctx: VerusContext, *, compile_lib: bool = False, proofs: bool = True)
         verified, errors = 0, 0 if proc.returncode == 0 else -1
     ok = proc.returncode == 0 and errors == 0
     res: dict[str, Any] = {"ok": ok, "verified": verified, "errors": errors, "seconds": seconds}
-    if ok and proofs:
+    if ok and proofs and not extra_args:
         mark_verified(ctx, ctx.crate_dir)
     if ok and compile_lib:
         world = update_world(ctx)
@@ -1699,9 +1750,16 @@ def verus_glue_check(ctx: VerusContext) -> Any:
 
 
 @_tool()
-def verus_verify(ctx: VerusContext) -> Any:
-    """Verify the kernel crate with Verus (errors on failure) plus the trusted-base check."""
-    return {**verify(ctx), "trusted_base": trusted_base(ctx)}
+def verus_verify(ctx: VerusContext, file: str = "", function: str = "") -> Any:
+    """Verify the kernel crate with Verus (errors on failure) plus the trusted-base check.  `file` (a crate source
+    file, e.g. "read.rs"), optionally with `function` (a name or *name*): verify only that module or function, a
+    few seconds instead of the whole crate; the gates still verify everything."""
+    if file:
+        return verify_part(ctx, file, function)
+    res = {**verify(ctx), "trusted_base": trusted_base(ctx)}
+    if note := watch.notice(ctx):
+        res["watchdog"] = note
+    return res
 
 
 @_tool()
