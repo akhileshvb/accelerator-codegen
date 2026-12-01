@@ -8,7 +8,14 @@ endforeach()
 list(REMOVE_DUPLICATES _duckdb_benchmarks)
 list(SORT _duckdb_benchmarks)
 
+# The reference tree's TPC-H-bound targets (when it ships, as the Verus clean tree's does for its runner) come first:
+# a benchmark they already name keeps them, the generic ones below fill in the rest.
+include("${CMAKE_CURRENT_LIST_DIR}/../reference/reference.cmake" OPTIONAL)
+
 foreach(_benchmark IN LISTS _duckdb_benchmarks)
+    if(TARGET test_duckdb_${_benchmark}_differential)
+        continue()
+    endif()
     set(_definitions ACCEL_BENCHMARK_NAME="${_benchmark}" ACCEL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     accel_add_backend_exe(duckdb test_duckdb_${_benchmark}_differential
         backends/duckdb/tests/harness/test_duckdb_differential.cpp)
@@ -58,5 +65,3 @@ foreach(_aux_query IN LISTS _duckdb_aux_queries)
         endif()
     endif()
 endforeach()
-
-include("${CMAKE_CURRENT_LIST_DIR}/../reference/reference.cmake" OPTIONAL)

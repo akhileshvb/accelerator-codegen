@@ -33,9 +33,19 @@ Exploration still owed before the loop may stop:
 
 {{owed}}
 
+Weakest point of the current best: {{weakest}}
+
 Message from the pipeline: {{message}}
 
 How to work:
+
+* Be aggressive: the target is a large speedup on every axis, not a few percent. Go at the weakest point
+  above first (the worst write mix, then the reads). When its cost is set by the design (work per write or per read
+  that grows with the state, a structure traversed or copied where a lookup would do), make the structural change
+  now, while the budget is whole: constant-factor tuning of the wrong design comes after. Take only measured
+  improvements; the pipeline keeps the best kernel and reverts the rest.
+* A candidate is accepted when the paired benchmark shows a gain beyond the noise and no axis (reads, or any
+  write mix) falls by more than 15% against the best: a read gain bought with a collapsed write mix is rejected.
 
 * Pick a target from the profile (or the owed list): a kernel function, the
   read path, maintenance (writes), or a structural change of the aux state.
@@ -51,8 +61,8 @@ How to work:
   footprint"). Do not raise the score by growing the state past its
   budget (e.g. a per-key container, an extra copy of the facts, wider
   stored values); when two ways to a speedup are close, take the smaller.
-* Measure with `verus_bench` (write mixes `{{mixes}}` this attempt) and
-  `verus_profile`; check with `verus_verify` and `verus_test`
+* Measure with `verus_bench` (write mixes `{{mixes}}` this attempt; it is a quick, directional run unless you
+  pass `thorough=true`, which is the pipeline's own size) and `verus_profile`; check with `verus_verify` and `verus_test`
   (`contracts/proof_method.md` for keeping the proofs; prefer `vstd` collections).
 * A structural change may edit `inputs/q.inputs` (the obligations are then
   regenerated and audited, the host glue is rewritten by the glue agent and
@@ -65,7 +75,8 @@ How to work:
 End with a ```json block:
 `{"target": "<hotspot name from the profile, or 'structural'>", "axis": "read" | "maintenance" | "both", "structural": true|false, "summary": "...", "infeasible": {"<hotspot>": "<why it cannot be improved>"}, "structural_considered": true|false}`.
 If you believe nothing further is worth trying, write `OPTIMIZATION_SATURATED`
-before the block and explain why; the pipeline accepts it only once the owed
-exploration is done.
+before the block, and add `"saturation_evidence": {"<weakest point or hotspot>": "<its measured share and per-op cost against the work it must do>"}`
+for the weakest point and every profile hotspot: a claim without that evidence is refused, and one with it is
+accepted only once the owed exploration is done.
 
 {{include:shared/rules.md}}

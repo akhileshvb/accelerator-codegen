@@ -46,7 +46,9 @@ args=("$CRATE_DIR/src/${VERUS_CRATE_ROOT:-lib.rs}" --crate-type=staticlib --crat
       --extern "verus_heap=$OUT/libverus_heap.rlib"
       -L "dependency=$OUT")
 if [ "$MODE" = "--verify-only" ]; then
-  "$VERUS" "${args[@]}"
+  # VERUS_VERIFY_ARGS: flags narrowing the run to one module or function (the agents' quick loop)
+  # shellcheck disable=SC2086
+  "$VERUS" "${args[@]}" ${VERUS_VERIFY_ARGS:-}
 elif [ "$MODE" = "--rlib" ] || [ "$MODE" = "--rlib-no-verify" ]; then
   # a library for a world crate (one store for every accelerator of a
   # benchmark, scripts/gen_verus_world.py): verified (--rlib-no-verify: code

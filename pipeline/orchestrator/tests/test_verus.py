@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from accel_pipeline.data import split_tuple
-from accel_pipeline.verus import actions, checks, context
+from accel_pipeline.verus import actions, checks, context, watch
 from accel_pipeline.verus.actions import TOOLS
 from accel_pipeline.verus.context import VerusContext
 from accel_pipeline.verus.stages import Attempt, StopConfig, StopState, json_block, render, should_stop, uncovered
@@ -169,7 +169,7 @@ def test_leak_check_flags_copied_kernel(tmp_path: Path) -> None:
 
 def test_prompts_render_without_holes(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
-    extra = {k: "x" for k in ("feedback", "missed", "failure", "phase", "request", "verify_cmd", "best_score", "noise_pct", "history", "profile",
+    extra = {k: "x" for k in ("feedback", "missed", "failure", "phase", "request", "verify_cmd", "best_score", "noise_pct", "history", "profile", "weakest",
                               "owed", "message", "mixes", "structural_left")}
     for p in sorted((REPO / "pipeline" / "prompts" / "verus").glob("*.md")):
         text = render(ctx, p.name, extra)
@@ -350,20 +350,141 @@ def test_stalled_fix_rounds_get_a_second_opinion(monkeypatch: pytest.MonkeyPatch
 
         def gate(self, name, data): return data
 
-        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False):
+        def count(self, key): pass
+
+        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False,
+                  watch_proofs=False):
             calls.append((stage, resume, "ADVICE-TEXT" in task))
-            return SimpleNamespace(session_id=resume, final_text="")
+            return SimpleNamespace(session_id=resume, final_text="", stalled="")
 
     stuck = {"ok": False, "stage": "verify", "errors": 3, "verified": 100}
     outcomes = iter([{**stuck, "verified": 104}, stuck, stuck, {**stuck, "errors": 1}, {"ok": True}])
     monkeypatch.setattr(stages, "_kernel_gates", lambda r, **kw: next(outcomes))
-    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs: advised.append(g) or "ADVICE-TEXT")
+    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs, stuck="": advised.append(g) or "ADVICE-TEXT")
     g = stages._fix_loop(FakeRun(), stuck, 4, snapshots_too=False, why="proofs", session=("verus_kernel", "S1"))
     assert g["ok"]
     assert len(advised) == 1
     # round 1 progressed; rounds 2-3 stalled; round 4 carries the advice (same stage and session); round 5 plain
     assert calls == [("verus_kernel", "S1", False)] * 3 + [("verus_kernel", "S1", True), ("verus_kernel", "S1", False)]
     assert "verus_verify" in actions.enabled_tools("verus_kernel_advisor")
+
+
+def test_a_turn_ended_by_the_proof_watchdog_goes_to_the_advisor_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from accel_pipeline.verus import stages
+
+    advised, calls = [], []
+
+    class FakeRun:
+        ctx = SimpleNamespace(setting=lambda key, default=None: default)
+
+        def note(self, msg): pass
+
+        def count(self, key): pass
+
+        def gate(self, name, data): return data
+
+        def agent(self, stage, prompt, task, extra=None, timeout_sec=None, resume="", tolerate_timeout=False,
+                  watch_proofs=False):
+            calls.append((watch_proofs, "ADVICE-TEXT" in task))
+            return SimpleNamespace(session_id=resume, final_text="", stalled="")
+
+    failing = {"ok": False, "stage": "verify", "errors": 4, "verified": 100}
+    monkeypatch.setattr(stages, "_kernel_gates", lambda r, **kw: {"ok": True})
+    monkeypatch.setattr(stages, "_advice", lambda r, g, why, proofs, stuck="": advised.append(stuck) or "ADVICE-TEXT")
+    stages._fix_loop(FakeRun(), failing, 4, snapshots_too=False, why="proofs", session=("verus_kernel_proofs", "S"),
+                     watched=True, stuck="read.rs: postcondition not satisfied, 25 min")
+    assert advised == ["read.rs: postcondition not satisfied, 25 min"]
+    assert calls == [(True, True)]  # the first fix round already carries the advice, and its turn is watched
+
+
+# ───────────────────────────── proof watchdog ─────────────────────────────
+
+
+def _watch_ctx(tmp: Path) -> VerusContext:
+    ctx = _ctx(tmp)
+    ctx.settings = {"stages": {"proof_stall_nudge_sec": 600, "proof_stall_escalate_sec": 1200}}
+    return ctx
+
+
+def _log(ctx: VerusContext, *records: dict) -> None:
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    (ctx.art / watch.PROGRESS_FILE).write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def _verify_rec(ts: float, errors: int, *failing: str) -> dict:
+    return {"kind": "verify", "ts": ts, "errors": errors, "verified": 100, "failing": list(failing)}
+
+
+def test_the_watchdog_measures_minutes_since_the_error_count_last_hit_a_minimum(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    t = 10_000.0
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 4}, _verify_rec(t + 60, 4, "read.rs: postcondition"),
+         _verify_rec(t + 300, 5, "read.rs: postcondition", "kernel.rs: overflow"), _verify_rec(t + 700, 4, "read.rs: postcondition"))
+    s = watch.stall(watch._records(ctx), t + 900)
+    assert (s.best, s.latest, round(s.minutes)) == (4, 4, 15) and s.stuck == ("read.rs: postcondition",)
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 4}, _verify_rec(t + 60, 4, "a: x"), _verify_rec(t + 500, 3, "a: x"))
+    assert round(watch.stall(watch._records(ctx), t + 560).minutes) == 1  # a drop restarts the clock
+
+
+def test_the_watchdog_waits_for_a_first_measurement_and_ends_with_the_turn_or_a_proof(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    t = 10_000.0
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None})
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # nothing verified yet: nothing to measure
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None}, _verify_rec(t + 30, 6, "a: x"))
+    assert round(watch.stall(watch._records(ctx), t + 930).minutes) == 15
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": None}, _verify_rec(t + 30, 6, "a: x"), _verify_rec(t + 90, 0))
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # verified
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 3}, _verify_rec(t + 30, 3, "a: x"), {"kind": "end", "ts": t + 40})
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # an optimization attempt's verify is not a proof turn
+    _log(ctx, {"kind": "turn", "ts": t, "baseline": 3}, {"kind": "reset", "ts": t + 10}, _verify_rec(t + 30, 9, "a: x"))
+    assert watch.stall(watch._records(ctx), t + 5000) is None  # after a reset the turn marker is gone: next turn restarts
+
+
+def test_a_new_turn_starts_from_the_last_verification_and_a_reset_forgets_it(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    watch.record_verify(ctx, {"errors": 4, "verified": 90, "seconds": 5.0, "error_list": ["- read.rs:12:3: error: postcondition not satisfied"]})
+    watch.begin_turn(ctx)
+    assert watch._records(ctx)[-1]["baseline"] == 4
+    assert watch._records(ctx)[-2]["failing"] == ["read.rs: postcondition not satisfied"]
+    watch.end_turn(ctx)
+    watch.reset(ctx)
+    watch.begin_turn(ctx)
+    assert watch._records(ctx)[-1]["baseline"] is None
+
+
+def test_the_clock_escalates_past_the_limit_and_the_verify_tool_nudges_before(tmp_path) -> None:
+    ctx = _watch_ctx(tmp_path)
+    now = time.time()
+    _log(ctx, {"kind": "turn", "ts": now - 700, "baseline": 4}, _verify_rec(now - 690, 4, "read.rs: postcondition"))
+    assert "read.rs: postcondition" in watch.notice(ctx) and "reviewer" in watch.notice(ctx)
+    clock = watch.ProofStallClock.__new__(watch.ProofStallClock)
+    clock.ctx, clock.nudge_sec, clock.escalate_sec, clock._last = ctx, 600, 1200, None
+    assert clock.poll() == ""
+    _log(ctx, {"kind": "turn", "ts": now - 1300, "baseline": 4}, _verify_rec(now - 1290, 4, "read.rs: postcondition"))
+    assert clock.poll() == "redirect" and "read.rs: postcondition" in clock.redirect_report()
+    _log(ctx, {"kind": "turn", "ts": now - 100, "baseline": 4}, _verify_rec(now - 90, 4, "x: y"))
+    assert watch.notice(ctx) == ""
+
+
+def test_a_focused_verify_names_its_module_and_never_counts_as_the_crate_verifying(tmp_path, monkeypatch) -> None:
+    ctx = _watch_ctx(tmp_path)
+    src = Path(ctx.workspace) / "crate" / "src"
+    (src / "lib.rs").write_text("pub mod gen_spec;\npub mod kernel;\n")
+    (src / "kernel.rs").write_text('#[path = "read.rs"]\nmod read;\n')
+    for f in ("gen_spec.rs", "read.rs"):
+        (src / f).write_text("")
+    assert actions.crate_modules(Path(ctx.workspace) / "crate") == {"gen_spec.rs": "gen_spec", "kernel.rs": "kernel", "read.rs": "kernel::read"}
+    seen = []
+    monkeypatch.setattr(actions, "sync_crate", lambda c: None)
+    monkeypatch.setattr(VerusContext, "crate_dir", property(lambda self: Path(self.workspace) / "crate"))
+    monkeypatch.setattr(actions, "_verify", lambda c, **kw: seen.append(kw) or {"ok": True, "verified": 3, "errors": 0})
+    res = actions.verify_part(ctx, "read.rs", "execute")
+    assert seen == [{"extra_args": "--verify-only-module kernel::read --verify-function execute"}] and "partial" in res
+    assert not actions.verify_part(ctx, "nowhere.rs")["ok"] and not actions.verify_part(ctx, "read.rs", "a b")["ok"]
+    assert not (ctx.art / watch.PROGRESS_FILE).exists()  # a partial run is not progress
 
 
 # ───────────────────────────── random parameters ─────────────────────────────
@@ -449,7 +570,7 @@ def test_paired_bench_shares_one_draw_and_new_decisions_differ(tmp_path, monkeyp
 
     def fake_bench(c, mixes, tag="", runner=None, draw=None, **kw):
         seen.append((tag, runner, draw.seed))
-        return {"ok": True, "read_speedup": 2.0 if runner == "cand" else 1.0, "mixes": []}
+        return {"ok": True, "read_speedup": 1.01 if runner == "cand" else 1.0, "mixes": []}
 
     monkeypatch.setattr(stages.actions, "bench", fake_bench)
 
@@ -458,13 +579,88 @@ def test_paired_bench_shares_one_draw_and_new_decisions_differ(tmp_path, monkeyp
 
     r = R()
     r.ctx = ctx
-    first = stages._paired_bench(r, "attempt_1", "best", "cand")
-    second = stages._paired_bench(r, "attempt_2", "best", "cand")
+    first = stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 0.0)
+    second = stages._paired_bench(r, "attempt_2", "best", "cand", 2.0, 0.0)
     seeds1 = {s for t, _, s in seen if t.startswith("attempt_1")}
     seeds2 = {s for t, _, s in seen if t.startswith("attempt_2")}
     assert len(seen) == 12 and len(seeds1) == 1 and len(seeds2) == 1 and seeds1 != seeds2
     assert first["param_seed"] in seeds1 and second["param_seed"] in seeds2
     assert (Path(ctx.art) / "param_draws").is_dir()
+
+
+def _paired(tmp_path, monkeypatch, cand_speedups):
+    from accel_pipeline.verus import stages
+
+    ctx = _pctx(tmp_path)
+    cand_rounds = iter(cand_speedups)
+    benched = []
+
+    def fake_bench(c, mixes, tag="", runner=None, draw=None, **kw):
+        if runner == "cand":
+            benched.append(next(cand_rounds))
+        return {"ok": True, "read_speedup": benched[-1] if runner == "cand" else 1.0, "mixes": []}
+
+    monkeypatch.setattr(stages.actions, "bench", fake_bench)
+    r = type("R", (), {})()
+    r.ctx = ctx
+    return stages._paired_bench(r, "attempt_1", "best", "cand", 2.0, 1.0), benched
+
+
+def test_a_clear_loss_in_the_first_pair_rejects_without_the_other_rounds(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [0.8, 1.5, 1.5])
+    assert pb["early"] == "reject" and pb["rounds"] == 1 and len(benched) == 1
+
+
+def test_two_clear_wins_accept_without_the_third_round(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [1.3, 1.3, 1.3])
+    assert pb["early"] == "accept" and pb["rounds"] == 2 and pb["wins"] == 2
+
+
+def test_a_close_call_runs_every_round(tmp_path, monkeypatch):
+    pb, benched = _paired(tmp_path, monkeypatch, [1.03, 1.2, 1.03])
+    assert pb["early"] == "" and pb["rounds"] == 3 and len(benched) == 3
+
+
+def test_the_weakest_axis_is_named_and_a_collapse_on_one_axis_blocks_an_accept():
+    from accel_pipeline.verus import stages
+
+    best = {"read_speedup": 8.6, "mixes": [{"write_fraction": 0.01, "speedup": 3.1}, {"write_fraction": 0.1, "speedup": 0.9}]}
+    assert stages.weakest_point(best).startswith("the 10% write mix at 0.9x")
+    assert stages.weakest_point({"read_speedup": 1.2, "mixes": [{"write_fraction": 0.05, "speedup": 4.0}]}).startswith("reads at 1.2x")
+    assert stages.weakest_point({}) == "(no measurement yet)"
+    faster_reads = {"read_speedup": 12.0, "mixes": [{"write_fraction": 0.01, "speedup": 3.0}, {"write_fraction": 0.1, "speedup": 0.6}]}
+    assert "10% write mix fell from 0.90x to 0.60x" in stages.regressed_axis(best, faster_reads, 15)
+    assert stages.regressed_axis(best, {**faster_reads, "mixes": best["mixes"]}, 15) == ""
+
+
+def test_the_proof_library_counts_what_this_workload_published_since(tmp_path):
+    ctx = _ctx(tmp_path)
+    ctx.pipeline_root = str(tmp_path)
+    log = tmp_path / "verus" / "prooflib_provenance.jsonl"
+    log.parent.mkdir()
+    rows = [{"ts": 10, "query": 21, "workload": "w", "added_lines": 30}, {"ts": 90, "query": 21, "workload": "w", "added_lines": 12},
+            {"ts": 95, "query": 21, "workload": "w", "added_lines": 8}, {"ts": 95, "query": 3, "workload": "w", "added_lines": 99}]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert actions.published_lines(ctx, 50) == 20 and actions.published_lines(ctx, 100) == 0
+
+
+def test_the_closing_summary_reports_speedups_proofs_stage_times_and_the_stop(tmp_path):
+    from accel_pipeline.verus import stages, summary
+
+    ctx = _watch_ctx(tmp_path)
+    state = stages.VerusState(
+        opt={"history": [{"outcome": "accepted"}, {"outcome": "rejected: x"}], "stopped": "4 attempts without an accepted improvement",
+             "baseline_bench": {"read_speedup": 8.6, "mixes": [{"write_fraction": 0.05, "speedup": 4.3}]}},
+        proof={"fix_rounds": 3, "advisor_consults": 1, "stall_escalations": 1, "published_lines": 40},
+        stage_seconds={"kernel_code": 600.0, "kernel_proofs": 1500.0})
+    ctx.art.mkdir(parents=True, exist_ok=True)
+    (ctx.art / "audit_report.json").write_text(json.dumps(
+        {"verdict": "pass", "bench_verus": {"read_speedup": 13.1, "mixes": [{"write_fraction": 0.05, "speedup": 6.2}]}}))
+    watch.record_verify(ctx, {"errors": 0, "verified": 154, "seconds": 13.0})
+    text = summary.build(ctx, state, 3725.0, 0.0)
+    for want in ("Verdict: pass; wall 62m05s", "reads 13.10x; 5% writes 6.20x", "reads 8.60x; 5% writes 4.30x", "2 attempts, 1 accepted",
+                 "stopped: 4 attempts", "154 verified, 0 errors", "advisor consults 1", "40 lines published", "kernel_proofs: 25m00s"):
+        assert want in text, want
 
 
 def test_random_params_added_once_to_frozen_tests(tmp_path):

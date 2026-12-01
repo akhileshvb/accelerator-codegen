@@ -31,6 +31,7 @@ present).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -50,8 +51,8 @@ from typing import Any
 
 from accel_pipeline.agent import StageRunRequest, create_agent_backend
 from accel_pipeline.config import make_model_id, read_json
-from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage, usage_table
-from accel_pipeline.verus import STAGES, actions
+from accel_pipeline.runlog import log_stage_complete, log_stage_start, step_usage
+from accel_pipeline.verus import STAGES, actions, summary, watch
 from accel_pipeline.verus.checks import CHECKS, EXECUTING_CHECKS
 from accel_pipeline.verus.context import (
     Draw,
@@ -89,6 +90,8 @@ class VerusState:
     tests_session: str = ""  # the tests agent's codex session (the design-targeted delta resumes it)
     kernel_session: str = ""  # the kernel agent's codex session (gate failures go back to it)
     kernel_restarts: int = 0  # fresh, simpler kernels after a design proved too hard to prove
+    proof: dict[str, int] = field(default_factory=dict)  # fix_rounds, advisor_consults, stall_escalations, published_lines
+    stage_seconds: dict[str, float] = field(default_factory=dict)  # wall per stage (and kernel phase), summed over resumes
     done: list[str] = field(default_factory=list)  # stages already run inside an earlier parallel group
     opt: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
@@ -118,6 +121,7 @@ class AgentResult:
     error: str = ""
     session_id: str = ""  # the codex session (resume it to continue with its context)
     timed_out: bool = False
+    stalled: str = ""  # the proof watchdog ended the step: the obligations that would not move
 
 
 _calls: dict[str, int] = {}  # per stage: the n-th call names its prompt file
@@ -137,13 +141,30 @@ class Run:
     tests_settled: threading.Event = field(default_factory=threading.Event)  # the tests stage finished or failed
     tests_delta_settled: threading.Event = field(default_factory=threading.Event)  # the design-targeted tests were added, or not
 
+    @contextlib.contextmanager
+    def timed(self, key: str):
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            with _STATE_LOCK:
+                self.state.stage_seconds[key] = round(self.state.stage_seconds.get(key, 0.0) + time.monotonic() - started, 1)
+                self.state.save(self.ctx)
+
+    def count(self, key: str) -> None:
+        with _STATE_LOCK:
+            self.state.proof[key] = self.state.proof.get(key, 0) + 1
+            self.state.save(self.ctx)
+
     def agent(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None = None,
-              timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False):
+              timeout_sec: int | None = None, resume: str = "", tolerate_timeout: bool = False,
+              watch_proofs: bool = False):
         """`tolerate_timeout`: a step that runs out of time returns (its work is then judged by
-        the gates, and its session can be continued) instead of stopping the pipeline."""
+        the gates, and its session can be continued) instead of stopping the pipeline.
+        `watch_proofs`: the proof watchdog (verus/watch.py) may end the step; it returns like a timeout."""
         retries = int(self.ctx.setting("agent_retries", 2))
         for attempt in range(retries + 1):
-            res = self._turn(stage, prompt, task, extra, timeout_sec, resume)
+            res = self._turn(stage, prompt, task, extra, timeout_sec, resume, watch_proofs)
             if res.ok or res.timed_out or attempt == retries or not _TRANSIENT.search(res.error or ""):
                 break
             # a provider hiccup (rate limit, overload, dropped stream): wait, then the same
@@ -152,6 +173,10 @@ class Run:
             self.note(f"{stage}: transient agent failure, retry {attempt + 1}/{retries}: {res.error[:200]}")
             # out of provider credits (402) waits longer: room for a top-up or in-flight requests to settle
             time.sleep((900 if "402" in (res.error or "") else 120) * (attempt + 1))
+        if res.stalled:
+            self.count("stall_escalations")
+            self.note(f"{stage}: the failing-obligation count stopped dropping; step ended")
+            return res
         if not res.ok and res.timed_out and tolerate_timeout:
             self.note(f"{stage}: the step ran out of time; judging what it left")
             return res
@@ -160,7 +185,7 @@ class Run:
         return res
 
     def _turn(self, stage: str, prompt: str, task: str, extra: dict[str, str] | None, timeout_sec: int | None,
-              resume: str) -> AgentResult:
+              resume: str, watch_proofs: bool = False) -> AgentResult:
         """One codex exec step (stage name ``verus_*``) in the workspace; `resume`: continue that session with
         `task` as the next message (the prompt file is not re-sent: pass prompt="")."""
         ctx = self.ctx
@@ -199,17 +224,24 @@ class Run:
             command_prefix=actions.sandbox_prefix(ctx) if sandboxed else [])
         if sandboxed:
             backend.task_dir = Path(ctx.run_dir) / "tmp"
+        if watch_proofs:
+            backend.stall_watch = watch.ProofStallClock(ctx)
         t0, started = time.monotonic(), time.time()
-        result = backend.run_stage(StageRunRequest(
-            stage=stage, instructions=text, user_message=task, agent_name=f"accel_{stage}", model_id=model_id,
-            agent_model=model_id, max_turns=10_000, metadata={"resume_session_id": resume} if resume else {}))
+        try:
+            result = backend.run_stage(StageRunRequest(
+                stage=stage, instructions=text, user_message=task, agent_name=f"accel_{stage}", model_id=model_id,
+                agent_model=model_id, max_turns=10_000, metadata={"resume_session_id": resume} if resume else {}))
+        finally:
+            if watch_proofs:
+                watch.end_turn(ctx)
         use = step_usage(codex_home, result, model_id, started, ctx.setting("pricing", {}))
         log_stage_complete(ctx.root, ctx.query, workload, stage=stage, model_id=model_id, backend=result.backend,
                            duration_ms=result.metadata.get("duration_ms"), usage=use)
         (pdir / f"{stage}_{n}.out.txt").write_text(result.final_text or result.error or "", encoding="utf-8")
+        stalled = str(result.metadata.get("stop_detail") or "") if result.metadata.get("stop_reason") == "no_progress" else ""
         return AgentResult(result.status == "finished", result.final_text or "", round(time.monotonic() - t0, 1),
                            result.error or "", str(result.metadata.get("session_id") or ""),
-                           bool(result.metadata.get("timed_out")))
+                           bool(result.metadata.get("timed_out")), stalled)
 
     def note(self, msg: str) -> None:
         with _STATE_LOCK:
@@ -778,8 +810,8 @@ FIX_MESSAGE = """The gates failed after your last change (stage: {stage}). The f
 {failure}
 
 Fix it in crate/src (the frozen files, the glue and the tests stay as they are), check it with the
-tools ({check}), and end with the same kind of summary as before. For proof failures,
-contracts/proof_method.md maps each obligation to its standard proof and the verus_common lemmas;
+tools ({check}), and end with the same kind of summary as before. For proof failures: check the part you
+changed first (verus_verify with file and function); contracts/proof_method.md maps each obligation to its standard proof and the verus_common lemmas;
 work top-down from the failing top-level fact (build / apply / execute). Never stub out build / apply /
 execute (e.g. an execute that always returns None) to make verification pass: the tests reject a kernel
 that declines most reads."""
@@ -806,15 +838,16 @@ kernel in crate/src. The current failure:
 Check it with the tools ({check}), and end with the same kind of summary as before."""
 
 
-def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool) -> str:
-    """A second opinion when fixes stall: a fresh, cheaper reviewer (verus_kernel_advisor)
-    diagnoses the failure and suggests an approach; it may not change the workspace (any
-    change is undone)."""
+def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool, stuck: str = "") -> str:
+    """A second opinion when fixes stall: a fresh reviewer (verus_kernel_advisor) diagnoses the failure and
+    suggests an approach; it may not change the workspace (any change is undone).  `stuck`: what the
+    proof watchdog saw (the obligations that would not move, and for how long)."""
     ctx = r.ctx
     snap = snapshot_kernel(ctx, "before_advice")
     try:
         res = r.agent("verus_kernel_advisor", "04d_kernel_advice.md", "Diagnose the failure; write analysis/kernel_advice.md.",
-                      {"failure": _brief(gates, 12000), "phase": "proofs" if proofs else "code (tests)"},
+                      {"failure": _brief(gates, 12000) + (f"\n\n{stuck}" if stuck else ""),
+                       "phase": "proofs" if proofs else "code (tests)"},
                       tolerate_timeout=True)
     finally:
         if kernel_differs(ctx, "before_advice"):
@@ -827,50 +860,56 @@ def _advice(r: Run, gates: dict[str, Any], why: str, proofs: bool) -> str:
 
 
 def _fix_loop(r: Run, gates: dict[str, Any], rounds: int, *, snapshots_too: bool, why: str,
-              session: tuple[str, str] = ("", ""), proofs: bool = True) -> dict[str, Any]:
+              session: tuple[str, str] = ("", ""), proofs: bool = True, watched: bool = False,
+              stuck: str = "") -> dict[str, Any]:
     """Up to `rounds` fixes.  `session` = (stage, codex session id): the agent that wrote the
     code gets the failure as its next message (its context kept); without one, a fresh
     kernel-fix agent.
 
-    A second opinion: after `stages.escalate_after_stalled_rounds` rounds in a row without
-    progress (fewer errors, or more verified at the same count), a reviewer
-    (verus_kernel_advisor, a different, cheaper model) diagnoses the failure in a fresh
-    session; its advice goes to the same agent, with `stages.escalation_extra_rounds` more
-    rounds."""
+    A second opinion (verus_kernel_advisor, a fresh session) diagnoses the failure and its advice goes
+    to the same agent, with `stages.escalation_extra_rounds` more rounds.  It comes after
+    `stages.escalate_after_stalled_rounds` rounds in a row without progress (fewer errors, or more
+    verified at the same count), and at once when the proof watchdog ended a turn (`watched`: the turns
+    are watched; `stuck`: what ended the one before this loop), at most `stages.max_advisor_consults` times."""
     stage, sid = session
     stall_limit = int(r.ctx.setting("stages.escalate_after_stalled_rounds", 2))
     extra = int(r.ctx.setting("stages.escalation_extra_rounds", 2))
+    max_consults = int(r.ctx.setting("stages.max_advisor_consults", 3))
     check = "verus_verify, verus_test" if proofs else "verus_test with proofs=false"
-    best, stalled, advised, extended = _progress(gates), 0, False, False
+    best, stalled, consults, extended = _progress(gates), 0, 0, False
     advice = ""
     k = 0
     while True:
         if gates["ok"]:
             break
-        if k >= rounds:
-            # out of rounds: a stall that has not had its second opinion yet gets one (below);
-            # a kernel still improving in its last round gets one more block of rounds, once
-            if not (not advised and stalled >= stall_limit):
-                if extended or stalled > 0:
-                    break
-                extended, rounds = True, rounds + extra
-                r.note(f"{why}: still improving after {k} rounds; {extra} more")
-        if not advised and stalled >= stall_limit:
-            advised, rounds = True, rounds + extra
-            r.note(f"{why}: no progress in {stalled} rounds; asking the advisor for a second opinion (+{extra} rounds)")
-            advice = _advice(r, gates, why, proofs)
+        due = (bool(stuck) and consults < max_consults) or (not consults and stalled >= stall_limit)
+        if k >= rounds and not due:
+            # out of rounds: a kernel still improving in its last round gets one more block of rounds, once
+            if extended or stalled > 0:
+                break
+            extended, rounds = True, rounds + extra
+            r.note(f"{why}: still improving after {k} rounds; {extra} more")
+        if due:
+            consults, rounds = consults + 1, rounds + extra
+            r.count("advisor_consults")
+            r.note(f"{why}: " + ("the proof watchdog ended the last step" if stuck else f"no progress in {stalled} rounds")
+                   + f"; asking the advisor for a second opinion (+{extra} rounds)")
+            advice = _advice(r, gates, why, proofs, stuck)
+            stuck = ""
         k += 1
+        r.count("fix_rounds")
         r.note(f"{why}: fix round {k}/{rounds} ({gates.get('stage')})" + (" [same session]" if sid else ""))
         failure = _brief(gates, 12000)
         if sid:
             msg = (ADVICE_MESSAGE.format(advice=advice, failure=failure, check=check) if advice
                    else FIX_MESSAGE.format(stage=gates.get("stage"), failure=failure, check=check))
-            res = r.agent(stage, "", msg, resume=sid, tolerate_timeout=True)
+            res = r.agent(stage, "", msg, resume=sid, tolerate_timeout=True, watch_proofs=watched)
             sid = res.session_id or sid
         else:
-            r.agent("verus_kernel_fix", "04b_kernel_fix.md", "Make the kernel pass the gates.",
-                    {"failure": failure + (f"\n\nA reviewer's diagnosis:\n{advice}" if advice else "")})
-        advice = ""  # once: later rounds get the plain failure
+            res = r.agent("verus_kernel_fix", "04b_kernel_fix.md", "Make the kernel pass the gates.",
+                          {"failure": failure + (f"\n\nA reviewer's diagnosis:\n{advice}" if advice else "")},
+                          tolerate_timeout=watched, watch_proofs=watched)
+        advice, stuck = "", res.stalled
         gates = r.gate("kernel_gates", _kernel_gates(r, snapshots_too=snapshots_too, proofs=proofs))
         now = _progress(gates)
         stalled, best = (0, now) if now > best else (stalled + 1, best)
@@ -923,6 +962,7 @@ def _restart_kernel_simpler(r: Run, gates: dict[str, Any]) -> None:
         if p.is_file() and not p.name.startswith("gen_"):
             shutil.move(str(p), str(archive / p.name))
     shutil.copy2(ctx.ws / "frozen" / "kernel_stub.rs", src / "kernel.rs")
+    watch.reset(ctx)
     (src / "lib.rs").write_text(
         "// Verus kernel crate (pipeline).  gen_* are generated and frozen; the\n"
         "// kernel (kernel.rs and any modules it adds) is written by the agents.\n"
@@ -943,6 +983,7 @@ def kernel(r: Run) -> None:
     gate failures go back to that session.  On a rerun, a kernel whose code already
     passed continues straight to the proofs in its saved session."""
     rounds = int(r.ctx.setting("stages.kernel_fix_rounds", 4))
+    started = time.time()
     sid = r.state.kernel_session
     note_path = r.ctx.ws / "analysis" / "operator_note.md"  # a reviewer's note for the next agent step, used once
     note = ""
@@ -952,33 +993,37 @@ def kernel(r: Run) -> None:
     if "kernel_code" in r.state.done and sid and not r.dry_run:
         r.note("kernel code already passes the tests; continuing the proofs in the saved session")
     else:
-        res = r.agent("verus_kernel", "04_kernel.md",
-                      note + "Implement the kernel in crate/src (code first; no proofs yet).", tolerate_timeout=True)
-        note = ""
-        if r.dry_run:
-            r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "(dry run)")
-            return
-        sid = res.session_id
-        r.state.kernel_session = sid
-        r.save()
-        gates = r.gate("kernel_code_gates", _kernel_gates(r, proofs=False))
-        gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel code", session=("verus_kernel", sid),
-                          proofs=False)
-        if not gates["ok"]:
-            raise PipelineStop("the kernel's code does not pass the tests: " + _brief(gates, 3000))
-        r.mark_done("kernel_code")
-        r.note("kernel code passes the tests (unverified); proving it")
+        with r.timed("kernel_code"):
+            res = r.agent("verus_kernel", "04_kernel.md",
+                          note + "Implement the kernel in crate/src (code first; no proofs yet).", tolerate_timeout=True)
+            note = ""
+            if r.dry_run:
+                r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "(dry run)")
+                return
+            sid = res.session_id
+            r.state.kernel_session = sid
+            r.save()
+            gates = r.gate("kernel_code_gates", _kernel_gates(r, proofs=False))
+            gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel code", session=("verus_kernel", sid),
+                              proofs=False)
+            if not gates["ok"]:
+                raise PipelineStop("the kernel's code does not pass the tests: " + _brief(gates, 3000))
+            r.mark_done("kernel_code")
+            r.note("kernel code passes the tests (unverified); proving it")
     proof_task = note + render(r.ctx, "04c_kernel_proofs.md")
-    if sid:
-        # the proofs continue the code's session, on the proofs' model (verus_kernel_proofs)
-        res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True)
-    else:
-        res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True)
-    session = ("verus_kernel_proofs", res.session_id or sid)
-    r.state.kernel_session = session[1]
-    r.save()
-    gates = r.gate("kernel_gates", _kernel_gates(r))
-    gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session)
+    with r.timed("kernel_proofs"):
+        if sid:
+            # the proofs continue the code's session, on the proofs' model (verus_kernel_proofs)
+            res = r.agent("verus_kernel_proofs", "", proof_task, resume=sid, tolerate_timeout=True, watch_proofs=True)
+        else:
+            res = r.agent("verus_kernel_proofs", "04c_kernel_proofs.md", "Prove the kernel in crate/src.", tolerate_timeout=True,
+                          watch_proofs=True)
+        session = ("verus_kernel_proofs", res.session_id or sid)
+        r.state.kernel_session = session[1]
+        r.save()
+        gates = r.gate("kernel_gates", _kernel_gates(r))
+        gates = _fix_loop(r, gates, rounds, snapshots_too=False, why="kernel proofs", session=session, watched=True,
+                          stuck=res.stalled)
     # a kernel that is nearly proved is not thrown away: it stops for review (resume continues its session)
     # -- and neither is one that verifies and fails a later gate (tests, snapshots, cost)
     near = (gates.get("stage") == "verify" and 0 <= int(gates.get("errors", -1)) <= int(
@@ -993,6 +1038,10 @@ def kernel(r: Run) -> None:
     if not gates["ok"]:
         raise PipelineStop("the kernel does not pass its gates: " + _brief(gates, 3000))
     r.note(f"kernel verified ({gates.get('verified')} verified in {gates.get('verify_seconds')}s), tests pass")
+    published = actions.published_lines(r.ctx, started)
+    r.state.proof["published_lines"] = r.state.proof.get("published_lines", 0) + published
+    r.note(f"proof library: {published} lines published by this kernel" if published
+           else "proof library: nothing published by this kernel (no generic lemma or structure lifted)")
 
 
 def integration(r: Run) -> None:
@@ -1172,16 +1221,21 @@ def _full_bench(r: Run, tag: str, runner: Path | None = None, draw: Draw | None 
     return actions.score(b, r.ctx), b
 
 
-def _paired_bench(r: Run, tag: str, best: Path, cand: Path) -> dict[str, Any]:
+def _paired_bench(r: Run, tag: str, best: Path, cand: Path, threshold: float, noise_pct: float) -> dict[str, Any]:
     """Best and candidate benched alternately (best, cand, cand, best, ...), so
     both see the same machine conditions; compared by their median scores.
     A score stored from an earlier run drifts with the machine's load by more
-    than the gains being judged."""
+    than the gains being judged.
+
+    Decided early when the pairs already settle it (each pair costs two full benches): a first pair the
+    candidate loses by more than the noise margin rejects it; two pairs won, each by more than
+    threshold + noise, accept it (the third could not plausibly change the verdict)."""
     rounds = int(r.ctx.setting("optimization.bench.paired_rounds", 3))
     # one fresh random draw of parameters for this decision, the same for both sides and every round
     draw = new_draw(r.ctx, tag)
     scores: dict[str, list[float]] = {"best": [], "cand": []}
     benches: dict[str, list[dict[str, Any]]] = {"best": [], "cand": []}
+    early = ""
     for i in range(rounds):
         order = [("best", best), ("cand", cand)] if i % 2 == 0 else [("cand", cand), ("best", best)]
         for who, runner in order:
@@ -1190,12 +1244,51 @@ def _paired_bench(r: Run, tag: str, best: Path, cand: Path) -> dict[str, Any]:
                 return {"ok": False, "who": who, "bench": b}
             scores[who].append(s)
             benches[who].append(b)
+        early = _early_verdict(scores, threshold, noise_pct)
+        if early:
+            break
     med = {k: statistics.median(v) for k, v in scores.items()}
     mid = {k: benches[k][v.index(sorted(v)[len(v) // 2])] for k, v in scores.items()}
     spread = (max(scores["best"]) - min(scores["best"])) / med["best"] * 100.0
     wins = sum(c > b for c, b in zip(scores["cand"], scores["best"]))
     return {"ok": True, **draw_summary(draw), "best": med["best"], "cand": med["cand"], "scores": scores, "wins": wins,
-            "rounds": rounds, "best_spread_pct": spread, "cand_bench": mid["cand"], "best_bench": mid["best"]}
+            "rounds": len(scores["best"]), "early": early, "best_spread_pct": spread, "cand_bench": mid["cand"],
+            "best_bench": mid["best"]}
+
+
+def _early_verdict(scores: dict[str, list[float]], threshold: float, noise_pct: float) -> str:
+    """"reject" | "accept" | "": whether the pairs benched so far settle the decision."""
+    gains = [(c / b - 1.0) * 100.0 for c, b in zip(scores["cand"], scores["best"])]
+    if len(gains) == 1 and gains[0] < -max(threshold, 3.0 * noise_pct):
+        return "reject"
+    if len(gains) == 2 and min(gains) > threshold + noise_pct:
+        return "accept"
+    return ""
+
+
+def weakest_point(bench: dict[str, Any]) -> str:
+    """The axis of a bench with the lowest speedup over the plain query (the pipeline's target for the
+    next attempt): the reads, or one write mix."""
+    axes = {"reads": float(bench.get("read_speedup") or 0.0)}
+    axes.update({f"the {m['write_fraction']:.0%} write mix": float(m.get("speedup") or 0.0) for m in bench.get("mixes") or []})
+    if len(axes) < 2 and not bench.get("read_speedup"):
+        return "(no measurement yet)"
+    name, worst = min(axes.items(), key=lambda kv: kv[1])
+    others = ", ".join(f"{k} {v:.1f}x" for k, v in axes.items() if k != name)
+    return f"{name} at {worst:.1f}x the plain query ({others})"
+
+
+def regressed_axis(best: dict[str, Any], cand: dict[str, Any], max_pct: float) -> str:
+    """The axis (reads or a write mix) on which the candidate is slower than the best by more than `max_pct`,
+    else '': a gain on one axis must not be bought with a collapse on another."""
+    pairs = [("reads", float(best.get("read_speedup") or 0.0), float(cand.get("read_speedup") or 0.0))]
+    by_mix = {m["write_fraction"]: float(m.get("speedup") or 0.0) for m in cand.get("mixes") or []}
+    pairs += [(f"the {m['write_fraction']:.0%} write mix", float(m.get("speedup") or 0.0), by_mix[m["write_fraction"]])
+              for m in best.get("mixes") or [] if m["write_fraction"] in by_mix]
+    for name, was, now in pairs:
+        if was > 0 and now < was * (1.0 - max_pct / 100.0):
+            return f"{name} fell from {was:.2f}x to {now:.2f}x"
+    return ""
 
 
 def _best_runner_frozen(ctx: VerusContext) -> Path:
@@ -1249,9 +1342,11 @@ def _optimization(r: Run) -> None:
         actions.freeze_runner(ctx, "best")
         o.update(best_snapshot="best", best_score=(s1 + s2) / 2, noise_pct=abs(s1 - s2) / ((s1 + s2) / 2) * 100,
                  best_verify_seconds=b.get("verify_seconds") or 1.0, structural_moves=0, attempt=0,
-                 best_bench=b1, history=[])
+                 best_bench=b1, baseline_bench=b1, history=[])
         prof = actions.profile(ctx)
-        st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else ["read path", "maintenance"]
+        if not prof.get("ok"):  # no profile: nothing named to cover; the read and maintenance axes still are
+            r.note("profile failed (exploring by axis only): " + _brief({k: v for k, v in prof.items() if isinstance(v, dict)}, 400))
+        st.hotspots = _hotspots(ctx, prof) if prof.get("ok") else []
         o["profile"] = prof
         r.state.opt = o
         o["stop"] = asdict(st)
@@ -1292,6 +1387,7 @@ def _optimization(r: Run) -> None:
         stop, why = should_stop(st, cfg)
         if stop:
             r.note(f"optimization stops: {why}")
+            o["stopped"] = why
             break
         o["attempt"] = n = int(o.get("attempt", 0)) + 1
         mixes = random.Random(n).sample(opt.get("bench", {}).get("write_mix_choices", [0.01, 0.05, 0.1]),
@@ -1305,10 +1401,20 @@ def _optimization(r: Run) -> None:
             st.infeasible[str(h)] = str(why_inf)
         if report.get("structural_considered"):
             st.structural_considered = True
+        if "OPTIMIZATION_SATURATED" in res.final_text and not report.get("saturation_evidence"):
+            message = ("Your OPTIMIZATION_SATURATED claim needs `saturation_evidence` in the json block: for the weakest "
+                       "point and each hotspot of the profile, the measurement showing it is at its floor (share, "
+                       "per-op cost against the work it must do).")
+            restore_kernel(ctx, "best")
+            st.record(Attempt(n, "saturation_claim", "both", False, False, 0.0, "rejected: no profile evidence"))
+            o["stop"] = asdict(st)
+            r.state.save(ctx)
+            continue
         if "OPTIMIZATION_SATURATED" in res.final_text:
             stop, why = should_stop(st, cfg, saturated_claim=True)
             if stop:
                 r.note(f"optimization stops: {why}")
+                o["stopped"] = why
                 restore_kernel(ctx, "best")
                 break
             message = f"Your OPTIMIZATION_SATURATED claim was not accepted: {why}"
@@ -1355,6 +1461,7 @@ def _opt_extra(r: Run, st: StopState, o: dict[str, Any], message: str, mixes: li
         if lines else "(no attempts yet)",
         "profile": _brief(o.get("profile") or {"note": "no profile yet"}, 8000),
         "owed": "\n".join(f"- {x}" for x in uncovered(st, cfg)) or "- nothing: you may stop when gains run out",
+        "weakest": weakest_point(o.get("best_bench") or {}),
         "message": message or "(none)",
         "mixes": ",".join(str(m) for m in (mixes or [])),
         "structural_left": str(int(r.ctx.setting("optimization.max_structural_moves", 2)) - int(o.get("structural_moves", 0))),
@@ -1400,7 +1507,8 @@ def _try_candidate(r: Run, o: dict[str, Any], threshold: float, structural: bool
     if not gates["ok"]:
         return reject(f"gates failed ({gates.get('stage')})")
     cand_runner = actions.freeze_runner(ctx, "candidate")
-    pb = _paired_bench(r, f"attempt_{o['attempt']}", _best_runner_frozen(ctx), cand_runner)
+    pb = _paired_bench(r, f"attempt_{o['attempt']}", _best_runner_frozen(ctx), cand_runner, threshold,
+                       float(o.get("noise_pct") or 0.0))
     actions.write_result(ctx, f"attempt_{o['attempt']}_bench", pb)
     if not pb["ok"]:
         return reject(f"bench failed ({pb.get('who')})")
@@ -1415,6 +1523,8 @@ def _try_candidate(r: Run, o: dict[str, Any], threshold: float, structural: bool
     if gain <= threshold or not majority:
         return reject(f"paired median {score:.3f} vs best {pb['best']:.3f} ({gain:+.1f}%, needs > {threshold:.1f}%; "
                       f"won {pb['wins']}/{pb['rounds']} pairs)")
+    if collapsed := regressed_axis(pb["best_bench"], bench, float(ctx.setting("optimization.max_axis_regression_pct", 15))):
+        return reject(f"{collapsed} (the score gained {gain:+.1f}%)")
     snapshot_kernel(ctx, "best")
     shutil.rmtree(Path(ctx.run_dir) / "runners" / "best", ignore_errors=True)
     cand_runner.rename(Path(ctx.run_dir) / "runners" / "best")
@@ -1444,8 +1554,9 @@ def audit(r: Run) -> None:
         audit_draw = new_draw(ctx, "audit")  # a fresh draw, shared by the two audit benches
         _, report["bench_verus"] = _full_bench(r, "audit_verus", draw=audit_draw)
         mixes = [float(x) for x in ctx.setting("optimization.bench.write_mix_choices", [0.01, 0.05, 0.1])]
-        report["bench_cpp_store"] = actions.bench(ctx, mixes, store="cpp", tag="audit_cpp", draw=audit_draw)
-        report["optimization"] = {k: v for k, v in r.state.opt.items() if k not in ("stop", "best_bench")}
+        if ctx.setting("audit.bench_cpp_store", False):
+            report["bench_cpp_store"] = actions.bench(ctx, mixes, store="cpp", tag="audit_cpp", draw=audit_draw)
+        report["optimization"] = {k: v for k, v in r.state.opt.items() if k not in ("stop", "best_bench", "baseline_bench")}
         ok = (not report["frozen_changed"] and report["trusted_base"]["ok"] and b.get("ok")
               and report["verus_store"]["ok"] and report["cpp_store"]["ok"] and report["fault_selfcheck"]["ok"]
               and report["glue_contract"]["ok"])
@@ -1509,21 +1620,25 @@ def run_verus_pipeline(
             state.stage = name
             state.save(ctx)
         try:
-            STAGE_FUNCS[name](run)
+            with run.timed(name):
+                STAGE_FUNCS[name](run)
         except PipelineStop as exc:
             run.note(f"stopped in {name}: {exc}")
             print(f"verus pipeline stopped in {name}: {exc}", file=sys.stderr)
-            _print_usage(ctx, t0)
+            _print_summary(ctx, state, t0, dry_run)
             return 1
     if not dry_run and stage == "all":
         state.stage = "done"
         state.save(ctx)
     print("verus pipeline complete" + (" (dry run)" if dry_run else ""), file=sys.stderr)
-    _print_usage(ctx, t0)
+    _print_summary(ctx, state, t0, dry_run)
     return 0
 
 
-def _print_usage(ctx: VerusContext, since: float) -> None:
-    """Agent usage of this run, per stage (from the run log's stage_complete events)."""
-    if table := usage_table(ctx.root, ctx.query, {"benchmark_name": ctx.benchmark, "engine_name": ctx.engine}, since):
-        print("agent usage (cost estimated from per-token prices):\n" + table, file=sys.stderr)
+def _print_summary(ctx: VerusContext, state: VerusState, since: float, dry_run: bool) -> None:
+    """The closing summary (speedups, proofs, time per stage, cost): printed, and kept as run_summary.md."""
+    if dry_run:
+        return
+    text = summary.build(ctx, state, time.time() - since, since)
+    (ctx.art / "run_summary.md").write_text(text, encoding="utf-8")
+    print(text, file=sys.stderr)

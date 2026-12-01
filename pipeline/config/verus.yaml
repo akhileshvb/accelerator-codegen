@@ -36,6 +36,10 @@ stages:
                                     # verus_kernel_advisor (models config: verus_advisor), fed back to the session
   escalation_extra_rounds: 2    # rounds added with the advice
   glue_fix_rounds: 3            # glue fix rounds (build, contract check, glue audit)
+  # The proof watchdog (verus/watch.py): in a proof turn the failing-obligation count must reach a new minimum.
+  proof_stall_nudge_sec: 600    # not for this long: the next verus_verify result says so
+  proof_stall_escalate_sec: 1200  # not for this long: the turn ends, the advisor gets the stuck obligations
+  max_advisor_consults: 3       # advisor consults per fix loop (stalled rounds or the watchdog)
 
 gates:
   max_fallback_rate: 0.0        # answered with SQL / all accelerator queries: inside the envelope any fallback is a bug
@@ -59,13 +63,15 @@ params:
 optimization:
   max_concurrent: 4             # machine-wide: pipelines optimizing at once (their benchmarks take turns);
                                 # the others wait before the stage, their budget not running
-  stage_budget_sec: 1800        # whole loop (30 min); then the best kernel goes to the audit
-  attempt_timeout_sec: 2700     # one attempt's agent run
+  stage_budget_sec: 3600        # whole loop (1 h); then the best kernel goes to the audit.  Attempts are cheap
+                                # (a decided-early paired bench), so the progress stop below is the usual exit
+  attempt_timeout_sec: 1500     # one attempt's agent run
   attempt_gate_fix_rounds: 2    # verify / test fix rounds inside an attempt
   patience: 4                   # consecutive attempts without an accepted improvement
   diminishing_window: 3         # the last M accepts ...
   diminishing_min_gain_pct: 5.0 # ... must gain at least X% together
-  min_attempts: 3
+  min_attempts: 4
+  max_axis_regression_pct: 15   # an accept may not lose more than this on reads or on any write mix
   hotspot_share: 0.10           # profile hotspots at or above this share need an attempt
   max_structural_moves: 2       # aux-state family changes (inputs re-freeze)
   min_improvement_pct: 2.0      # accept threshold on the paired median gain
@@ -76,9 +82,15 @@ optimization:
     target_sec: 180               # benches scaled down (once per run, by a 10-op probe) to about this long
     write_mix_choices: [0.01, 0.05, 0.1]
     write_mix_count: 2
-    paired_rounds: 3            # acceptance: best and candidate benched alternately, medians compared
+    paired_rounds: 3            # acceptance: best and candidate benched alternately, medians compared; a first pair
+                                # lost by more than max(threshold, 3x noise) rejects, two pairs won by more than
+                                # threshold + noise accept, without the remaining rounds
     read_score_weight: 0.75
     write_score_weight: 0.25
+
+# The audit re-runs the correctness gates on both stores and benchmarks the final kernel on a fresh draw.
+audit:
+  bench_cpp_store: false        # also bench the kernel on the C++ store (two more full benches; informational)
 
 # A kernel that passes its tests is measured briefly on SF1 (code first, and again once proved): the tests'
 # database is too small to show per-write copies of the state or whole-state scans per read.
