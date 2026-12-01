@@ -154,8 +154,8 @@ def test_the_run_summary_reports_final_speedups_hit_rates_progress_time_and_cost
     assert "- read-only: 310.0x over the engine's SQL (cold start 40.0x)" in text
     assert "- write mixes: worst 95.0x over the SQL, lowest hit rate 93%" in text
     assert "- weakest point: cold start (40.0x)" in text and "30% writes: workload 95.0x, 93% of reads served" in text
-    assert "first sweep (baseline): read-only 2.0x" in text and "best measured (optimization iteration 1): read-only 320.0x" in text
-    assert "final audit sweep: composite 126.0" in text
+    assert "first sweep (baseline): read-only 2.0x, worst write mix 0.0x" in text
+    assert "final audit sweep: read-only 310.0x, worst write mix 95.0x" in text and "optimization attempts: 0, kept 0" in text
     assert "implementation" in text and "4.00" in text and (art / "run_summary.md").read_text() == text
 
 

@@ -952,20 +952,14 @@ def run_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) ->
                   f"- weakest point: {axis} ({weakest:.1f}x)", *[f"- {line}" for line in point_lines(points)], ""]
     else:
         lines += ["## Final accelerator", "", "- no bench sweep was recorded", ""]
-    if history:
-        first, best = history[0], max(history, key=lambda h: float(h.get("composite_score") or 0.0))
-        lines += ["## Progress", "",
-                  f"- first sweep ({first.get('change_kind')}): read-only {float(first.get('read_only_query_speedup') or 0):.1f}x, "
-                  f"composite {float(first.get('composite_score') or 0):.1f}",
-                  f"- best measured ({best.get('change_kind')} iteration {best.get('iteration')}): read-only "
-                  f"{float(best.get('read_only_query_speedup') or 0):.1f}x, composite {float(best.get('composite_score') or 0):.1f}",
-                  f"- final audit sweep: composite {float(summary.get('composite_score') or 0):.1f}", ""]
     from accel_pipeline.optimization.memory import recall  # memory imports this module through the gates
 
-    attempts = recall(art, "attempt")
-    if attempts:
-        kept = sum(1 for a in attempts if a.get("accepted") or a.get("kept"))
-        lines += [f"- optimization attempts: {len(attempts)}, kept {kept}", ""]
+    if history:
+        attempts = recall(art, "attempt")
+        lines += ["## Progress (each sweep draws its own write shares: the reads compare directly)", "",
+                  f"- first sweep ({history[0].get('change_kind')}): {_sweep_line(history[0])}",
+                  f"- final audit sweep: {_sweep_line(summary)}",
+                  f"- optimization attempts: {len(attempts)}, kept {sum(1 for a in attempts if a.get('accepted') or a.get('kept'))}", ""]
     events = [json.loads(l) for l in events_path(repo_root, query, workload).read_text(encoding="utf-8").splitlines() if l.strip()] \
         if events_path(repo_root, query, workload).is_file() else []
     stamps = [_epoch(e["ts"]) for e in events if e.get("ts")]
@@ -975,6 +969,12 @@ def run_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) ->
     text = "\n".join(lines)
     (art / "run_summary.md").write_text(text, encoding="utf-8")
     return text
+
+
+def _sweep_line(sweep: dict[str, Any]) -> str:
+    writes = write_points(sweep.get("by_write_frequency_pct") or {})
+    worst = min((float(p.get("workload_speedup") or 0) for p in writes), default=0.0)
+    return f"read-only {float(sweep.get('read_only_query_speedup') or 0):.1f}x, worst write mix {worst:.1f}x"
 
 
 def log_pipeline_summary(repo_root: Path, query: int, workload: dict[str, Any] | None) -> None:
