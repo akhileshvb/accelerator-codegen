@@ -1100,14 +1100,15 @@ def test_a_profile_of_unchanged_code_is_not_sampled_again(config, monkeypatch):
 
 def test_the_accepted_version_is_profiled_once_whatever_reverted_attempts_leave_in_the_tree(config, monkeypatch):
     art = query_artifacts_dir(config.repo_root, 6, workload=WORKLOAD)
-    module = config.repo_root / "accelerators/tpch/q6/module.cpp"
-    saved = art / "best_valid_baseline_snapshot" / "accelerators/tpch/q6/module.cpp"
+    module = next(config.repo_root.glob("accelerators/*/q6/module.cpp"))
+    rel = str(module.relative_to(config.repo_root))
+    saved = art / "best_valid_baseline_snapshot" / rel
     saved.parent.mkdir(parents=True)
     saved.write_text(module.read_text())
     (art / "best_valid_baseline.json").write_text(json.dumps(
-        {"attempt_id": "iter1_a1", "ts": "t", "checkpoint_files": ["accelerators/tpch/q6/module.cpp"]}))
+        {"attempt_id": "iter1_a1", "ts": "t", "checkpoint_files": [rel]}))
     first = profile(config, monkeypatch, {"read": OK, "write": OK, "build": OK})
-    (config.repo_root / "accelerators/tpch/q6/scratch.cpp").write_text("// a reverted attempt's leftover\n")  # the code stamp moves
+    (module.parent / "scratch.cpp").write_text("// a reverted attempt's leftover\n")  # the code stamp moves
     monkeypatch.setattr(gates, "run_quick_check", lambda *a, **k: pytest.fail("the accepted version needs no check to be reused"))
     FakeProfiles.result = {"read": {"status": "error", "reason": "would fail if it ran"}}
     assert json.loads(gates.profile_hot_spots(config, WORKLOAD, 6)) == first
