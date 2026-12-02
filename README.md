@@ -1,116 +1,106 @@
 # accelerator-codegen
 
-Generates query accelerators for SQL engines. For each query of a workload
-(TPC-H, SEC-EDGAR), an LLM agent pipeline (`pipeline/`) writes an accelerator
-that keeps versioned auxiliary state next to the engine's tables, maintains it
-incrementally under writes, and answers the query from it, checked against the
-engine's own SQL. The pipeline writes only the per-query layer; the substrate,
-engine backends and shared primitives it builds on are fixed or grow through
-gated tools. Verus accelerators (`--mode verus`) are the same idea with a
-formally verified kernel against a spec generated from the SQL.
+Generates query accelerators for SQL engines. Given a workload (a schema, parameterized SQL query templates and the
+data), an LLM agent pipeline writes, for one query at a time, an accelerator that keeps auxiliary state next to the
+engine's tables, maintains it incrementally under writes and answers the query from it. Every step is checked against
+the engine's own SQL. There are two pipelines:
 
-## Paper artifact
+- **C++** (the default): a tested C++ accelerator.
+- **Verus** (`--mode verus`): an accelerator whose kernel is formally verified in Verus against a spec generated from the SQL.
 
-Generated code:
+Both run on DuckDB (through a capture fork) and PostgreSQL, and both take the same inputs.
 
-- Tested (C++) accelerators: `accelerators/<bench>/q<N>/<engine>/{base,aux}/` (base = stateless, aux = stateful)
-- Verified (Verus) accelerators: `accelerators/<bench>/q<N>/verus_kit/<crate>/`, plus each bench's global store in `accelerators/<bench>/verus_world/`
-- Engine backends (DuckDB, PostgreSQL, MySQL): `backends/<engine>/`
-- The fixed substrate they are built on: `substrate/aux/` (C++) and `substrate/verus/` (Verus store, host kit, `sql2verus`, which is QSem)
+## Getting started
 
-Experiments: one directory per experiment under `eval/experiments/`, each with
-- `data/`: the paper run's results
-- a plot or summary script that regenerates the paper's numbers from `data/`
-- `scripts/`: the drivers that produced `data/`
+### 1. Requirements
 
-The drivers name their inputs (databases, refresh sets, builds) through env vars; each driver's header says what it needs and which commit the paper run used.
+Linux, `git`, `cmake`, `ninja`, `make`, a C++20 compiler, Python 3.11+, `bwrap` (bubblewrap), the
+[Codex CLI](https://github.com/openai/codex) on `PATH`, an OpenRouter API key, and SSH access to the private DuckDB
+capture fork (`git@github.com:akhileshvb/accelerator-codegen-duckdb`, branch `skeleton/db-capture`). PostgreSQL also
+needs Docker. The Verus pipeline also needs the Verus toolchain (`scripts/install_verus.sh`).
 
-| Paper | Directory | Regenerate | Run (in `scripts/`) |
-|---|---|---|---|
-| Fig. 1 | `refresh_stream_sf20` | `plot_fig1.py` | `drive_headline_T15.sh`, `drive_writerate.sh` (read-only panel: `readonly_sf20`) |
-| Fig. 5, §6.5 | `readonly_sf20` | `plot_fig5.py` | `run_cpp_read_40t_pk.sh`, `run_stateless_40t_pk.sh`, `run_both_pk.sh`, `run_socket0_40t.sh` (GenDB, Bespoke OLAP) |
-| Fig. 7 | `sec_edgar_sf3` | `plot_fig7.py` | `drive_duckdb_read.sh`, `drive_pg_read.sh` |
-| Fig. 8A | `refresh_stream_sf20` | `plot_fig8.py` | `drive_writerate.sh` |
-| Fig. 8B/C, §6.3 pg_ivm | `pg_ivm_sf20` | `plot.py` (panel-B CSV), then `refresh_stream_sf20/plot_fig8.py` | `finish_mv.sh`, `mv_prep.sh`, `phase1.sh`, `sweep_accel.sh`, `ro_rerun.sh` |
-| Table 3 (SF=30) | `qphh` | `summarize.py` | `run_sf30.sh` |
-| Fig. 9 | `q1_maintenance` | `plot_fig9.py` | `run.sh` |
-| Fig. 10 | `ablation` | `plot_fig10.py` | |
-| §6.2, 1 vs 40 threads | `threads_1v40` | `summarize.py` | `run.sh` |
-
-Plot scripts take an optional output directory, for example `python3 eval/experiments/readonly_sf20/plot_fig5.py /tmp/out`.
-
-## Layers
-
-`substrate/` includes nothing from `backends/` or `accelerators/`, and `backends/` includes nothing from `accelerators/`
-(`scripts/check_layer_includes.py`).
-
-| Layer | Directory | Who writes it |
-|---|---|---|
-| Substrate: engine-agnostic aux-state core, state store, maintenance policy, runtime | `substrate/aux/{core,state,maintenance,runtime}` | people; read-only to the pipeline |
-| Substrate: Verus libraries, host kit, SQL-to-Verus-spec generator | `substrate/verus/{common,store,kit,sql2verus}` | people; read-only to the pipeline |
-| Engine backends (DuckDB, PostgreSQL, MySQL): generic registry and dispatch, no query named | `backends/<engine>/{state,engine,api,tests}`; engine-specific eval drivers in `tests/harness`, `bench` | the `engine_backend` pipeline run (or people) |
-| Shared primitives (copy-on-write containers, SQL value semantics) and the Verus proof library | `accelerators/prims`, `accelerators/prooflib` | pipeline tools `primitive_publish`, `prooflib_publish` (additions only) |
-| Per-query accelerators | `accelerators/<bench>/q<N>/` | the query pipeline runs |
-| Workloads: schema, query templates, parameter domains | `workloads/<bench>/` ([Bring your own workload](#bring-your-own-workload)) | people |
-| Evaluation: differential harness, tests, comparison and benchmark drivers | `eval/{harness,tests,compare,bench}` | people |
-| Pipeline: orchestrator, prompts, gates, config, artifacts | `pipeline/` | people |
-
-Query runs never write `backends/`; when a query needs something from a backend
-they record a request (`backend_addition_record`) for an `engine_backend` run.
-
-## Directory map
-
-```
-substrate/aux/        core/ (cost model, calibration, registry), state/ (versioned store, footprint),
-                      maintenance/ (action selector), runtime/ (engine slots, runtime host), tests/
-substrate/verus/      common/, store/ (crate verus_substrate), kit/ (host side), sql2verus/
-backends/<engine>/    state/ engine/ api/ tests/ bench/   (api/catalog = the query registry)
-accelerators/prims/   generic data-structure primitives (README.md catalogue)
-accelerators/prooflib/ shared Verus proof library
-accelerators/<bench>/ common/, verus_world/, q<N>/
-  q<N>/               cost_model.hpp  layout.hpp  <engine>/{base,aux}/  verus_kit/<crate>/
-                      config/[verus/]  tests/  bench/
-workloads/<bench>/    workload.yaml schema.sql queries/q<N>.sql   (tpch, sec_edgar, kestrel)
-eval/                 harness/ tests/ compare/ bench/, experiments/ (paper experiments)
-pipeline/             orchestrator/ config/ prompts/ gates/ templates/ verus/ clean_tree/
-scripts/              build, calibration, data-loading and layout-check scripts
-cmake/                CMake modules
-```
-
-Headers sit next to their sources; there is no `include/` tree. Include roots
-are the repository root and `accelerators/` (for example
-`#include "substrate/aux/core/aux_cost_model_path.hpp"`).
-
-## Quickstart: TPC-H demo
-
-Needs Linux, `git`, `cmake`, `ninja`, `make`, a C++20 compiler, Python 3.11+, the [Codex CLI](https://github.com/openai/codex),
-`OPENROUTER_API_KEY`, Docker for engines that run as servers, and SSH access to the private capture fork.
+### 2. Set up (once per workload and engine)
 
 ```bash
 git clone <this repo> accelerator-codegen && cd accelerator-codegen
-git clone --branch skeleton/db-capture git@github.com:akhileshvb/accelerator-codegen-duckdb ../duckdb-dbcapture
-scripts/bootstrap.sh tpch <engine>        # an engine under backends/; idempotent, prints the lines for .env
-cp .env.example .env                      # then set OPENROUTER_API_KEY and the lines bootstrap printed
+scripts/bootstrap.sh tpch duckdb       # or: tpch postgres. Idempotent; prints the lines for .env
+cp .env.example .env                   # set OPENROUTER_API_KEY and paste the lines bootstrap printed
+scripts/install_verus.sh               # only for the Verus pipeline
 . pipeline/orchestrator/.venv/bin/activate
-accel check tpch_q3_aux --engine <engine> # preflight, no model call
-accel smoke --workload tpch_q14_aux --engine <engine>   # scripted agent, no model call
-accel canary tpch_q14_aux --engine <engine> --models pipeline/config/models-demo.yaml   # real models, costs money
 ```
 
-For a demo-length run (about 1.5 h instead of 4) cap the optimization stage: `ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN=45 accel canary ...`; it still stops earlier on a plateau, and the default budget is 120 min.
+`scripts/bootstrap.sh <workload> <engine>` checks the prerequisites, installs the orchestrator (`accel`) into a venv,
+clones and builds the capture fork (the long step, first run only), makes the data files when absent (TPC-H: SF1 from
+the workload's generator), loads them into the iteration database, cuts the test database and builds the engine
+backend. Data goes under `$ACCEL_DATA_DIR` (default `.data/`); `ACCEL_DATASET_DIR` points it at existing data files.
+Its header lists every override.
 
-`models-demo.yaml` runs Sol for implementation, validation, optimization, crash repair, the advisor and the Verus kernel steps, and
-Luna for analysis, its critic (at medium effort), tests, host bootstrap and the reviews; `models-sol.yaml` and `models-luna.yaml` run one
-family throughout.
+### 3. The inputs
 
-`scripts/bootstrap.sh` checks the prerequisites, installs the orchestrator into a venv, builds the capture fork (first run: the
-long step), generates the TPC-H SF1 `.tbl` files, loads them into the iteration database and makes the test database under `$ACCEL_DATA_DIR` (default `.data/`),
-and builds the engine backend. Its header lists the environment overrides and `--no-build`.
+A workload is one directory, `workloads/<bench>/`. It is the only thing a team writes; everything else (argument
+lists, test database, reference SQL, registrations, the Verus spec) is derived from it. For TPC-H:
+
+| File | What it is |
+|---|---|
+| [`workloads/tpch/schema.sql`](workloads/tpch/schema.sql) | `CREATE TABLE` statements, in load order; NOT NULL and keys are enforced |
+| [`workloads/tpch/queries/q<N>.sql`](workloads/tpch/queries/) (e.g. [`q3.sql`](workloads/tpch/queries/q3.sql)) | one template per query, parameters as `$1..$n` |
+| [`workloads/tpch/workload.yaml`](workloads/tpch/workload.yaml) | each query's parameters (name, SQL type, the domain they are drawn from), the dataset variables, the data format and generator, the engines, and the production profile (target scale, fixed tables, what the application writes) |
+| [`workloads/tpch/schema_constraints.sql`](workloads/tpch/schema_constraints.sql) | optional: statements applied after loading |
+| [`workloads/tpch/test_db_subset.sql`](workloads/tpch/test_db_subset.sql) | optional: the test database's cut (absent: a generic join-closed sample) |
+| the data | `<table>.tbl` or `.csv` per table in `ACCEL_DATASET_DIR`; loaded by `scripts/bootstrap.sh` |
+
+The engine side ships with the repo: `backends/<engine>/` and the engine-generic harnesses in `eval/harness/`
+(differential tests, parameter sources, benchmark drivers). A query run never writes them.
+
+The run itself takes the query, the engine, the pipeline (`--mode verus` or not) and a models file:
+[`pipeline/config/models-demo.yaml`](pipeline/config/models-demo.yaml) is the demo preset (Sol builds, validates,
+optimizes, repairs, advises and writes the Verus kernel and proofs; Luna analyzes, reviews and writes tests);
+`models-sol.yaml` and `models-luna.yaml` use one family throughout.
+
+The agents start from these inputs alone: they do not read the accelerators already in `accelerators/`.
+
+### 4. Run
+
+A query's workload name is `<bench>_q<N>_aux`.
+
+```bash
+accel check tpch_q3_aux --engine duckdb                  # preflight, no model call (~30 s)
+accel check tpch_q3_aux --engine duckdb --models-config pipeline/config/models-demo.yaml --models   # + one tiny call per model
+accel smoke --workload tpch_q14_aux --engine duckdb      # the whole pipeline with a scripted agent, no model call
+
+# C++ accelerator, real models, in a fresh sandboxed tree
+accel canary tpch_q3_aux --engine duckdb --models pipeline/config/models-demo.yaml
+
+# Verus accelerator
+accel check tpch_q3_aux --engine duckdb --mode verus     # toolchain, sandbox, databases
+accel canary tpch_q3_aux --engine duckdb --mode verus --models pipeline/config/models-demo.yaml
+
+# several queries at once, one worker each (e.g. TPC-H Q6 + Q14)
+python -m accel_pipeline.pack --pack tpch_demo_pair
+```
+
+`accel canary` builds a clean tree under `$ACCEL_CANARY_HOME/runs/<time>` (or `--work DIR`) and runs there;
+`accel run tpch_q3_aux --engine duckdb --models ...` runs in this tree instead. `--resume --work DIR` continues a
+stopped canary. Follow a run with `tail -f <run dir>/pipeline.log` or `accel status <run dir>`.
+
+The stages: analysis (the state design), its review, the test suite, implementation, optimization, audit. The
+optimization stage stops on a plateau or after its budget (default 120 min); for a demo-length run cap it:
+`ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN=45 accel canary ...`. A C++ run on TPC-H Q3 with `models-demo.yaml` reaches
+optimization in about an hour and costs about $15 in all.
+
+### 5. Results
+
+| What | Where (under the run's tree) |
+|---|---|
+| C++ accelerator | `accelerators/<bench>/q<N>/<engine>/aux/`, with its tests and bench beside it |
+| Verus accelerator | `accelerators/<bench>/q<N>/verus_kit/<crate>/` |
+| Speedups (read-only and per write mix), hit rates, time and cost per stage | `pipeline/artifacts/<bench>/q<N>/<engine>/run_summary.md` (Verus: `.../verus_<workload>/run_summary.md`) |
+| Where the time and money went | `<run dir>/TIMELINE.md` (`accel timeline <run dir>`) |
 
 ## Bring your own workload
 
-A workload is one directory, `workloads/<bench>/`. A team copies `workloads/kestrel/` (small, synthetic, with NULLs,
-decimals, dates and text keys), swaps in its own schema, query templates, parameter domains and data, and runs; nothing
+To run your own workload, copy [`workloads/kestrel/`](workloads/kestrel/) (small, synthetic, with NULLs, decimals, dates and
+text keys), swap in your schema, query templates, parameter domains and data, and run the steps above with its name; nothing
 under `pipeline/`, `eval/` or `scripts/` changes. Everything the pipeline derives from it (the reference SQL of a query,
 the argument lists, the test database, the registrations) is generated.
 
@@ -286,3 +276,73 @@ python -m accel_pipeline.pack --pack tpch_aux_parallel  # many runs, one worker 
 
 The primitives catalogue is `accelerators/prims/README.md`; the runtime contracts backends implement are in
 `substrate/aux/runtime/README.md`.
+
+## Layers
+
+`substrate/` includes nothing from `backends/` or `accelerators/`, and `backends/` includes nothing from `accelerators/`
+(`scripts/check_layer_includes.py`).
+
+| Layer | Directory | Who writes it |
+|---|---|---|
+| Substrate: engine-agnostic aux-state core, state store, maintenance policy, runtime | `substrate/aux/{core,state,maintenance,runtime}` | people; read-only to the pipeline |
+| Substrate: Verus libraries, host kit, SQL-to-Verus-spec generator | `substrate/verus/{common,store,kit,sql2verus}` | people; read-only to the pipeline |
+| Engine backends (DuckDB, PostgreSQL, MySQL): generic registry and dispatch, no query named | `backends/<engine>/{state,engine,api,tests}`; engine-specific eval drivers in `tests/harness`, `bench` | the `engine_backend` pipeline run (or people) |
+| Shared primitives (copy-on-write containers, SQL value semantics) and the Verus proof library | `accelerators/prims`, `accelerators/prooflib` | pipeline tools `primitive_publish`, `prooflib_publish` (additions only) |
+| Per-query accelerators | `accelerators/<bench>/q<N>/` | the query pipeline runs |
+| Workloads: schema, query templates, parameter domains | `workloads/<bench>/` ([Bring your own workload](#bring-your-own-workload)) | people |
+| Evaluation: differential harness, tests, comparison and benchmark drivers | `eval/{harness,tests,compare,bench}` | people |
+| Pipeline: orchestrator, prompts, gates, config, artifacts | `pipeline/` | people |
+
+Query runs never write `backends/`; when a query needs something from a backend
+they record a request (`backend_addition_record`) for an `engine_backend` run.
+## Directory map
+
+```
+substrate/aux/        core/ (cost model, calibration, registry), state/ (versioned store, footprint),
+                      maintenance/ (action selector), runtime/ (engine slots, runtime host), tests/
+substrate/verus/      common/, store/ (crate verus_substrate), kit/ (host side), sql2verus/
+backends/<engine>/    state/ engine/ api/ tests/ bench/   (api/catalog = the query registry)
+accelerators/prims/   generic data-structure primitives (README.md catalogue)
+accelerators/prooflib/ shared Verus proof library
+accelerators/<bench>/ common/, verus_world/, q<N>/
+  q<N>/               cost_model.hpp  layout.hpp  <engine>/{base,aux}/  verus_kit/<crate>/
+                      config/[verus/]  tests/  bench/
+workloads/<bench>/    workload.yaml schema.sql queries/q<N>.sql   (tpch, sec_edgar, kestrel)
+eval/                 harness/ tests/ compare/ bench/, experiments/ (paper experiments)
+pipeline/             orchestrator/ config/ prompts/ gates/ templates/ verus/ clean_tree/
+scripts/              build, calibration, data-loading and layout-check scripts
+cmake/                CMake modules
+```
+
+Headers sit next to their sources; there is no `include/` tree. Include roots
+are the repository root and `accelerators/` (for example
+`#include "substrate/aux/core/aux_cost_model_path.hpp"`).
+## Paper artifact
+
+Generated code:
+
+- Tested (C++) accelerators: `accelerators/<bench>/q<N>/<engine>/{base,aux}/` (base = stateless, aux = stateful)
+- Verified (Verus) accelerators: `accelerators/<bench>/q<N>/verus_kit/<crate>/`, plus each bench's global store in `accelerators/<bench>/verus_world/`
+- Engine backends (DuckDB, PostgreSQL, MySQL): `backends/<engine>/`
+- The fixed substrate they are built on: `substrate/aux/` (C++) and `substrate/verus/` (Verus store, host kit, `sql2verus`, which is QSem)
+
+Experiments: one directory per experiment under `eval/experiments/`, each with
+- `data/`: the paper run's results
+- a plot or summary script that regenerates the paper's numbers from `data/`
+- `scripts/`: the drivers that produced `data/`
+
+The drivers name their inputs (databases, refresh sets, builds) through env vars; each driver's header says what it needs and which commit the paper run used.
+
+| Paper | Directory | Regenerate | Run (in `scripts/`) |
+|---|---|---|---|
+| Fig. 1 | `refresh_stream_sf20` | `plot_fig1.py` | `drive_headline_T15.sh`, `drive_writerate.sh` (read-only panel: `readonly_sf20`) |
+| Fig. 5, §6.5 | `readonly_sf20` | `plot_fig5.py` | `run_cpp_read_40t_pk.sh`, `run_stateless_40t_pk.sh`, `run_both_pk.sh`, `run_socket0_40t.sh` (GenDB, Bespoke OLAP) |
+| Fig. 7 | `sec_edgar_sf3` | `plot_fig7.py` | `drive_duckdb_read.sh`, `drive_pg_read.sh` |
+| Fig. 8A | `refresh_stream_sf20` | `plot_fig8.py` | `drive_writerate.sh` |
+| Fig. 8B/C, §6.3 pg_ivm | `pg_ivm_sf20` | `plot.py` (panel-B CSV), then `refresh_stream_sf20/plot_fig8.py` | `finish_mv.sh`, `mv_prep.sh`, `phase1.sh`, `sweep_accel.sh`, `ro_rerun.sh` |
+| Table 3 (SF=30) | `qphh` | `summarize.py` | `run_sf30.sh` |
+| Fig. 9 | `q1_maintenance` | `plot_fig9.py` | `run.sh` |
+| Fig. 10 | `ablation` | `plot_fig10.py` | |
+| §6.2, 1 vs 40 threads | `threads_1v40` | `summarize.py` | `run.sh` |
+
+Plot scripts take an optional output directory, for example `python3 eval/experiments/readonly_sf20/plot_fig5.py /tmp/out`.

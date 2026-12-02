@@ -51,7 +51,7 @@ GIT = ["git", "-c", "user.name=smoke", "-c", "user.email=smoke@localhost"]
 NO_MODEL_ENV = "ACCEL_SMOKE_NO_MODEL"  # what the models config asks for instead of a provider key
 # the host-wide settings of the real runs, passed into the sandbox when set (ACCEL_MEASURE_SLOTS below the number of
 # measurement cores gives the benchmarks several threads and so exercises the bench's one-thread point)
-PASSED_THROUGH = ("ACCEL_MEASURE_SLOTS", "ACCEL_MEASURE_CORES")
+PASSED_THROUGH = ("ACCEL_MEASURE_SLOTS", "ACCEL_MEASURE_CORES", "ACCEL_PIPELINE_OPTIMIZATION_BUDGET_MIN")
 BUILD_JOBS = os.environ.get("ACCEL_SMOKE_JOBS", "8")
 
 
