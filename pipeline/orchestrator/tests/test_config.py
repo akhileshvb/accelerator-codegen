@@ -130,9 +130,9 @@ def test_tpch_workloads_are_a_template_and_the_query_table():
     aux = load_workload("tpch_q18_aux", REPO_ROOT, engine=engine)
     assert aux["parameters"] == [{"name": "quantity_threshold", "type": "BIGINT", "int": [312, 315]}]
     assert aux["reference_sql_path"].endswith("accelerators/tpch/q18/reference.sql")
-    assert aux["optimization"]["max_attempts_per_iteration"] == 8
+    assert aux["workload_kind"] == "aux_state"
     base = load_workload("tpch_q18", REPO_ROOT, engine=engine)
-    assert "optimization" not in base and "workload_kind" not in base
+    assert "workload_kind" not in base
     assert set(workload_supported_engines("tpch_q18", REPO_ROOT)) < set(workload_supported_engines("tpch_q18_aux", REPO_ROOT))
     with pytest.raises(FileNotFoundError):
         load_workload("tpch_q23", REPO_ROOT)

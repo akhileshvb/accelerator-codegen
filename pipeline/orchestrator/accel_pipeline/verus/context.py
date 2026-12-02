@@ -210,7 +210,6 @@ def build_context(pipeline_config: Any, workload: dict[str, Any], workload_name:
 # C++-pipeline workload fields the Verus mode never uses (they would give
 # agents context from C++ accelerators).
 IGNORED_WORKLOAD_FIELDS = (
-    "optimization_guidance",
     "cost_model_config",
     "agent_boundary",
 )

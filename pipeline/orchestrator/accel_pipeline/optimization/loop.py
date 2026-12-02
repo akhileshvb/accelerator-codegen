@@ -742,7 +742,7 @@ def save_context_packet(pipeline_config: PipelineConfig, workload: dict[str, Any
 
 def attempt_message(
     *, optimization_iter: int, attempt: int, feedback: str = "", experimental_summary: str = "", context_markdown: str = "",
-    bootstrap_markdown: str = "", workload_guidance: str = "", phase: str = "attempt", focus: str = "",
+    bootstrap_markdown: str = "", phase: str = "attempt", focus: str = "",
 ) -> str:
     """The user message of an attempt turn. The persistent worker has its context in its session and gets the
     previous candidate's verdict; a hypothesis/patch turn gets the sources and the context packet inline."""
@@ -762,8 +762,7 @@ def attempt_message(
         "patch": "Hypothesis is locked — patch phase only. Edit the editable sources; no repository exploration.\n",
         "attempt": f"Hypothesize, implement, then end with `{PATCH_COMPLETE}` in one short session.\n",
     }[phase]
-    guidance = f"\n\n## Workload guidance\n{workload_guidance}\n" if workload_guidance else ""
-    guidance += f"\n\n## Where to aim\n{focus}\n" if focus else ""
+    guidance = f"\n\n## Where to aim\n{focus}\n" if focus else ""
     experimental = f"\n\n## Experimental branch diagnostic summary\n{experimental_summary}\n" if experimental_summary else ""
     return (f"Optimization iter {optimization_iter}, attempt {attempt}.\n{note}"
             "Sources are bootstrapped below — do not try to read files during patch phase.\n"
@@ -1225,7 +1224,6 @@ class _Iteration:
         context = save_context_packet(self.cfg, self.workload, self.query, packet).read_text(encoding="utf-8")
         message = lambda phase: attempt_message(  # noqa: E731
             optimization_iter=self.iteration, attempt=attempt, context_markdown=context, bootstrap_markdown=bootstrap,
-            workload_guidance=str(self.workload.get("optimization_guidance", "") or "").strip(),
             experimental_summary=experimental_summary, phase=phase, focus=self.aim(attempt))
         if (self.workload.get("optimization") or {}).get("two_phase_hypothesis_patch") is False:
             return _single_turn(self, message("attempt"))

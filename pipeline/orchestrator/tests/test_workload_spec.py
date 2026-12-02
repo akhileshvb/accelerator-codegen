@@ -88,11 +88,9 @@ def test_apply_workload_overrides_merges_aux_stage_max_turns() -> None:
     assert merged.stage_max_turns["analysis"] == 24
     assert merged.stage_max_turns["implementation"] == 0
     assert merged.stage_max_turns["optimization"] == 0
-    assert merged.optimization_max_attempts_per_iteration == 8
-    assert merged.optimization_consecutive_fail_stop == 0
-    assert merged.optimization_max_turns_patch == 0
-    assert merged.optimization_max_turns_unified == 0
-    assert merged.optimization_context_max_chars == 80000
+    for field in ("optimization_max_attempts_per_iteration", "optimization_consecutive_fail_stop",
+                  "optimization_max_turns_patch", "optimization_max_turns_unified", "optimization_context_max_chars"):
+        assert getattr(merged, field) == getattr(pipeline_config, field)  # a workload without overrides keeps the policy
 
 
 def test_aux_workload_never_edits_root_cmake() -> None:
